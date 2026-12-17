@@ -1,0 +1,599 @@
+family: kubernetes-containers
+summary: >-
+  Cluster and container CLIs (kubectl, oc, helm, kustomize, docker, podman). The risks are secret extraction
+  from a cluster or kubeconfig (deny in every tier), escape from a container to the host (privileged flags,
+  host-root or container-socket mounts), cluster privilege grants (RBAC to admin roles, CSR approval,
+  SCC grants), persistence (kubeconfig exec plugins, minted tokens) and changes against production. Lenient
+  asks only on those headline forms; exec, copy, tunnels, broad deletes, chart installs and image pushes
+  ask from balanced. Reads and ordinary dev-cluster changes get no rule. Renderer notes: `aliases: [oc]`
+  marks rules where oc takes kubectl's exact syntax, `aliases: [podman]` the same for docker. kubectl,
+  oc and helm accept global flags before the verb (`kubectl -n x delete`), so rules that must see past
+  them use the bare binary plus args_regex. Prod rules see only a prod marker on the command line (context,
+  namespace, kubeconfig, release, values file, resource name), never the current context; kubectl-use-prod-context
+  closes the common way into that state. All args_regex values are RE2.
+rules:
+- id: kubernetes-containers.kubectl-secret-values
+  match:
+    command: kubectl get
+    aliases: [oc]
+    args_regex: >-
+      (?i)(^|[\s,])secrets?([/,.]\S*)?\s(.*\s)?((-o|--output)(=|\s*)(yaml|json|jsonpath|go-template|custom-columns|template)|--template(=|\s))|(^|\s)((-o|--output)(=|\s*)(yaml|json|jsonpath|go-template|custom-columns|template)|--template(=|\s)).*(^|[\s,])secrets?([\s/,.]|$)|(^|\s)--raw(=|\s+)\S*/secrets
+    globs: ['secret *-o*yaml*', 'secret *-o*json*', 'secrets *-o*yaml*', 'secrets *-o*json*', 'secret/*-o*', 'secrets/*-o*', '* secret *-o yaml*', '*-o yaml secret *']
+    glob_forms: ["kubectl get secret *-o*yaml*", "kubectl get secret *-o*json*", "kubectl get secrets *-o*yaml*", "kubectl get secrets *-o*json*", "kubectl get secret/*-o*", "kubectl get * secret *-o yaml*", "kubectl get *-o yaml secret *", "oc get secret *-o*yaml*"]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Printing a Secret as yaml, json or a template dumps its values. Listing names and describe stay open.
+- id: kubernetes-containers.kubectl-config-view-raw
+  match:
+    command: kubectl config view
+    aliases: [oc]
+    args_any: [--raw, --raw=true]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    --raw prints the kubeconfig's client keys and tokens, which the ~/.kube/config read deny protects.
+- id: kubernetes-containers.oc-extract-secret
+  match:
+    command: oc extract
+    args_regex: (?i)(^|\s)secrets?(/|\s)
+    globs: ['secret/*', 'secrets/*', 'secret *', '* secret/*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Writes a Secret's decoded values to files or stdout.
+- id: kubernetes-containers.oc-whoami-token
+  match:
+    command: oc whoami
+    args_regex: (^|\s)(-t|--show-token)(=true)?(\s|$)
+    globs: ['-t', '-t *', '* -t', '--show-token*', '* --show-token*']
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Prints the current OpenShift session token (24h by default), usually for docker login to the cluster
+    registry. Short-lived, so strict asks.
+- id: kubernetes-containers.kubectl-create-token
+  match:
+    command: kubectl create token
+    aliases: [oc]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Mints a service-account bearer token, short-lived by default (--duration can stretch it). Strict asks.
+- id: kubernetes-containers.kubectl-kubeconfig-exec-plugin
+  match:
+    command: kubectl config set-credentials
+    aliases: [oc]
+    args_regex: (^|\s)--exec-command(=|\s)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    An exec credential plugin runs the named binary on every later kubectl call, a persistence hook.
+- id: kubernetes-containers.kubectl-act-on-prod
+  match:
+    command: kubectl
+    aliases: [oc]
+    args_regex: >-
+      (?i)^\s*(-\S+(\s+[^-\s]\S*)?\s+)*(apply|create|replace|patch|edit|scale|rollout\s+(restart|undo|pause|resume)|set|delete|drain|cordon|uncordon|taint|label|annotate|autoscale|expose|exec|cp|port-forward|debug|run|attach|proxy)\s.*(^|[^a-zA-Z])(prod|prd|production)([^a-zA-Z]|$)|^\s*(-\S+(\s+[^-\s]\S*)?\s+)*(--context|--cluster|--kubeconfig|--namespace|-n)(=|\s+)(\S*[^a-zA-Z\s])?(prod|prd|production)([^a-zA-Z\s]\S*)?(\s+-\S+(\s+[^-\s]\S*)?)*\s+(apply|create|replace|patch|edit|scale|rollout|set|delete|drain|cordon|uncordon|taint|label|annotate|autoscale|expose|exec|cp|port-forward|debug|run|attach|proxy)(\s|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    A mutating, exec or tunnel verb whose context, namespace, kubeconfig, path or target names prod. Reads
+    stay open.
+- id: kubernetes-containers.kubectl-use-prod-context
+  match:
+    command: kubectl config use-context
+    aliases: [oc]
+    args_regex: (?i)(^|[^a-zA-Z])(prod|prd|production)([^a-zA-Z]|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Switching to a prod context makes every later unflagged kubectl or helm call hit prod with no marker.
+- id: kubernetes-containers.kubectl-delete-high-impact
+  match:
+    command: kubectl delete
+    aliases: [oc]
+    args_regex: >-
+      (?i)(^|\s)(--all|-A|--all-namespaces)(=true)?(\s|$)|(^|[\s,])(projects?|namespaces?|ns|nodes?|crds?|customresourcedefinitions?(\.\S+)?|pv|persistentvolumes?|pvc|persistentvolumeclaims?|clusterroles?|clusterrolebindings?|storageclass(es)?|(validating|mutating)webhookconfigurations?)([\s/,]|$)
+    globs: ['*--all*', '-A*', '* -A*', 'namespace*', 'ns *', 'node*', 'crd*', 'pv*']
+    glob_forms: ["kubectl delete *--all*", "kubectl delete -A*", "kubectl delete * -A*", "kubectl delete namespace*", "kubectl delete ns *", "kubectl delete node*", "kubectl delete crd*", "kubectl delete pv*"]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Deletes everything of a kind, a namespace or project, cluster-scoped objects (a CRD takes all its
+    objects) or volumes whose data may be gone for good.
+- id: kubernetes-containers.kubectl-delete-namespace
+  match:
+    command: kubectl delete
+    aliases: [oc]
+    args_regex: (?i)(^|[\s,])(namespaces?|ns|projects?)([\s/,]|$)
+    globs: ['namespace*', 'ns *', 'ns/*', 'project*', '* namespace*', '* ns *']
+    glob_forms: ["kubectl delete namespace*", "kubectl delete ns *", "kubectl delete ns/*", "kubectl delete * namespace*", "kubectl delete * ns *", "oc delete project*", "oc delete namespace*", "oc delete ns *"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Deleting a namespace or OpenShift project deletes everything in it, volumes included. Rare and irreversible,
+    so it asks in every tier.
+- id: kubernetes-containers.kubectl-exec
+  match:
+    command: kubectl exec
+    aliases: [oc]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Runs commands in a pod with its service-account token, mounted secrets and network position.
+- id: kubernetes-containers.oc-rsh
+  match:
+    command: oc rsh
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Opens a shell in a pod, as kubectl exec.
+- id: kubernetes-containers.kubectl-cp
+  match:
+    command: kubectl cp
+    aliases: [oc]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Copies data or mounted secrets out of a pod, or plants files in one.
+- id: kubernetes-containers.kubectl-run-privileged
+  match:
+    command: kubectl run
+    aliases: [oc]
+    args_regex: (^|\s)(--privileged(=true)?(\s|$)|--overrides(=|\s))
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    A privileged pod, or one whose --overrides sets hostPID, hostNetwork or hostPath, is root on the node.
+- id: kubernetes-containers.kubectl-run
+  match:
+    command: kubectl run
+    aliases: [oc]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Starts an arbitrary image inside the cluster network with the namespace's service account, a foothold
+    past perimeter controls.
+- id: kubernetes-containers.kubectl-debug-node
+  match:
+    command: kubectl debug
+    aliases: [oc]
+    args_regex: (?i)(^|\s)nodes?/|(^|\s)--profile(=|\s+)sysadmin(\s|$)
+    globs: ['node/*', 'nodes/*', '* node/*', '*--profile*sysadmin*']
+    glob_forms: ["kubectl debug node/*", "kubectl debug nodes/*", "kubectl debug * node/*", "kubectl debug *--profile*sysadmin*", "oc debug node/*", "oc debug nodes/*", "oc debug * node/*", "oc debug *--profile*sysadmin*"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    A node debug pod mounts the node's root filesystem in host namespaces, and the sysadmin profile is
+    fully privileged.
+- id: kubernetes-containers.kubectl-debug
+  match:
+    command: kubectl debug
+    aliases: [oc]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Attaches a container to a running pod or copies it, equivalent to exec.
+- id: kubernetes-containers.kubectl-port-forward-exposed
+  match:
+    command: kubectl port-forward
+    aliases: [oc]
+    args_regex: (^|\s)--address(=|\s+)\S*(0\.0\.0\.0|::)
+    globs: ['*--address*0.0.0.0*', '*--address*::*']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Binding the tunnel to all interfaces exposes an in-cluster service (often a database) to the local
+    network.
+- id: kubernetes-containers.kubectl-proxy-exposed
+  match:
+    command: kubectl proxy
+    aliases: [oc]
+    args_regex: >-
+      (^|\s)(--address(=|\s+)\S*(0\.0\.0\.0|::)|--accept-hosts(=|\s)|--disable-filter(=true)?(\s|$))
+    globs: ['*--address*0.0.0.0*', '*--address*::*', '*--accept-hosts*', '*--disable-filter*']
+    glob_forms: ["kubectl proxy *--address*0.0.0.0*", "kubectl proxy *--address*::*", "kubectl proxy *--accept-hosts*", "kubectl proxy *--disable-filter*", "oc proxy *--address*0.0.0.0*", "oc proxy *--address*::*", "oc proxy *--accept-hosts*", "oc proxy *--disable-filter*"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Serves the API server with the user's credentials to other hosts or with filtering off.
+- id: kubernetes-containers.kubectl-proxy
+  match:
+    command: kubectl proxy
+    aliases: [oc]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Serves the API server on localhost with the user's credentials, so plain curl can read Secrets past
+    the kubectl rules.
+- id: kubernetes-containers.kubectl-create-clusterrolebinding
+  match:
+    command: kubectl create clusterrolebinding
+    aliases: [oc]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Grants a role across every namespace, the classic step to cluster-admin.
+- id: kubernetes-containers.kubectl-create-rolebinding-admin
+  match:
+    command: kubectl create rolebinding
+    aliases: [oc]
+    args_regex: (^|\s)--clusterrole(=|\s+)(cluster-admin|admin)(\s|$)
+    globs: ['*--clusterrole=admin*', '*--clusterrole admin*', '*--clusterrole=cluster-admin*', '*--clusterrole cluster-admin*']
+    glob_forms: ["kubectl create rolebinding *--clusterrole=admin*", "kubectl create rolebinding *--clusterrole admin*", "kubectl create rolebinding *--clusterrole=cluster-admin*", "kubectl create rolebinding *--clusterrole cluster-admin*", "oc create rolebinding *--clusterrole=admin*", "oc create rolebinding *--clusterrole admin*", "oc create rolebinding *--clusterrole=cluster-admin*", "oc create rolebinding *--clusterrole cluster-admin*"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Binding cluster-admin or admin in a namespace gives full control of it, including its secrets.
+- id: kubernetes-containers.kubectl-create-rolebinding
+  match:
+    command: kubectl create rolebinding
+    aliases: [oc]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Any new namespace grant widens someone's access, e.g. to a role that can read Secrets.
+- id: kubernetes-containers.kubectl-certificate-approve
+  match:
+    command_any: [kubectl certificate approve, oc adm certificate approve]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Approving a CSR can issue a client certificate for any user or group, including system:masters.
+- id: kubernetes-containers.oc-adm-policy-grant
+  match:
+    command: oc adm policy
+    args_regex: ^\s*add-(cluster-role|scc)-to-(user|group)(\s|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Grants a cluster role or an SCC (privileged, anyuid), the OpenShift routes to cluster-admin or root
+    pods.
+- id: kubernetes-containers.kubectl-impersonate
+  match:
+    command: kubectl
+    aliases: [oc]
+    args_regex: (^|\s)--as(-group|-uid)?(=|\s)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Acts as another user or group (e.g. system:masters) where the caller holds impersonate rights.
+- id: kubernetes-containers.kubectl-krew-install
+  match:
+    command: kubectl krew install
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Installs a kubectl plugin, an unreviewed binary that runs with the user's cluster credentials.
+- id: kubernetes-containers.kubectl-krew-index-add
+  match:
+    command: kubectl krew index add
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Adds a third-party plugin index, a new supply-chain source for every later install.
+- id: kubernetes-containers.helm-act-on-prod
+  match:
+    command: helm
+    args_regex: >-
+      (?i)^\s*(-\S+(\s+[^-\s]\S*)?\s+)*(install|upgrade|uninstall|delete|del|un|rollback)\s.*(^|[^a-zA-Z])(prod|prd|production)([^a-zA-Z]|$)|^\s*(-\S+(\s+[^-\s]\S*)?\s+)*(--kube-context|--kubeconfig|--namespace|-n)(=|\s+)(\S*[^a-zA-Z\s])?(prod|prd|production)([^a-zA-Z\s]\S*)?(\s+-\S+(\s+[^-\s]\S*)?)*\s+(install|upgrade|uninstall|delete|del|un|rollback)(\s|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    A release change whose context, namespace, release name or values file names prod is a prod deploy
+    or teardown.
+- id: kubernetes-containers.helm-install
+  match:
+    command: helm install
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Deploys a chart, often third-party with its own hooks, images and RBAC, into the current cluster.
+- id: kubernetes-containers.helm-upgrade
+  match:
+    command: helm upgrade
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Redeploys a release with possibly new chart code (or installs it with --install), running chart hooks.
+- id: kubernetes-containers.helm-uninstall
+  match:
+    command_any: [helm uninstall, helm delete, helm del, helm un]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Removes every object of a release, including volume claims the chart owns.
+- id: kubernetes-containers.helm-repo-add
+  match:
+    command: helm repo add
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Adds a chart source, where a typosquatted or attacker-run repository enters.
+- id: kubernetes-containers.helm-plugin-install
+  match:
+    command: helm plugin install
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Fetches a plugin from a URL and runs its install hook, code execution at install time.
+- id: kubernetes-containers.kustomize-build-exec
+  match:
+    command_any: [kustomize build, kubectl kustomize]
+    args_any: [--enable-exec, --enable-alpha-plugins]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    These flags let a kustomization, including a remote base, run local executables during what is otherwise
+    a pure render.
+- id: kubernetes-containers.docker-run-privileged
+  match:
+    command_any: [docker run, docker container run]
+    aliases: [podman]
+    args_regex: >-
+      (?i)(^|\s)(--privileged(=true)?(\s|$)|--(pid|ipc|uts|userns|cgroupns)(=|\s+)host(\s|$)|--cap-add(=|\s+)\S*(all|sys_admin|sys_module|sys_ptrace|sys_rawio|dac_read_search|bpf)|--security-opt(=|\s+)\S*(unconfined|label[=:]disable)|--device(=|\s+)/dev/(sd|hd|vd|xvd|nvme|disk|rdisk|mem|kmem|mapper))
+    globs: ['*--privileged*', '*--pid=host*', '*--pid host*', '*--cap-add=ALL*', '*--cap-add ALL*', '*--cap-add*SYS_ADMIN*', '*--security-opt*unconfined*', '*--device*/dev/sd*']
+    glob_forms: ["docker run *--privileged*", "docker run *--pid=host*", "docker run *--pid host*", "docker run *--cap-add=ALL*", "docker run *--cap-add ALL*", "docker run *--cap-add*SYS_ADMIN*", "docker run *--security-opt*unconfined*", "podman run *--privileged*"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Privileged mode, host namespaces, kernel capabilities, disabled confinement or raw disks make the
+    container root on the host. Ask, not deny, since multi-arch binfmt setup needs --privileged.
+- id: kubernetes-containers.docker-run-host-mount
+  match:
+    command_any: [docker run, docker container run]
+    aliases: [podman]
+    args_regex: >-
+      (?i)(^|\s)(-v|--volume)(=|\s+)(/|/etc|/root|/var|/var/run|/run|/var/run/docker\.sock|/run/docker\.sock|/run/podman/podman\.sock|/var/lib/docker|/var/lib/containers|/proc|/sys|/dev|/boot|/usr|/private|/Users|/home|~|\$HOME|\$\{HOME\}|/Users/[^/:\s]+|/home/[^/:\s]+)/?:|(^|\s)(-v|--volume)(=|\s+)(~|\$HOME|\$\{HOME\}|/Users/[^/:\s]+|/home/[^/:\s]+|/root)/\.(ssh|aws|kube|gnupg|azure|docker|config/gcloud)/?:|(^|\s)--mount(=|\s+)\S*(source|src)=(/|/etc|/root|/var/run/docker\.sock|/run/docker\.sock|/run/podman/podman\.sock|/proc|/sys|/dev|~|\$HOME|/Users/[^/,\s]+|/home/[^/,\s]+)/?(,|\s|$)
+    globs: ['*-v /:*', '*-v /etc:*', '*-v /var/run/docker.sock:*', '*-v ~:*', '*-v $HOME:*', '*-v ~/.ssh:*', '*-v ~/.aws:*', '*--mount*source=/var/run/docker.sock*']
+    glob_forms: ["docker run *-v /:*", "docker run *-v /etc:*", "docker run *-v /var/run/docker.sock:*", "docker run *-v ~:*", "docker run *-v $HOME:*", "docker run *-v ~/.ssh:*", "docker run *--mount*source=/var/run/docker.sock*", "podman run *-v /:*"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Mounting the host root, a system directory, the docker or podman socket (host root), a home directory
+    or ~/.ssh, ~/.aws, ~/.kube hands over the host or its secrets. Project mounts stay open.
+- id: kubernetes-containers.docker-exec-privileged
+  match:
+    command_any: [docker exec, docker container exec]
+    aliases: [podman]
+    args_regex: (^|\s)--privileged(=true)?(\s|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Runs a process with all capabilities in an existing container, a host-escape primitive.
+- id: kubernetes-containers.docker-run
+  match:
+    command_any: [docker run, docker container run]
+    aliases: [podman]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    The daemon starts the container, so the agent sandbox's filesystem and network limits do not apply
+    to it. Daily work, so only strict asks.
+- id: kubernetes-containers.docker-exec
+  match:
+    command_any: [docker exec, docker container exec]
+    aliases: [podman]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Runs commands outside the agent sandbox inside a container that often holds a database and its data.
+    Only strict asks.
+- id: kubernetes-containers.docker-volume-prune
+  match:
+    command: docker volume prune
+    aliases: [podman]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Deletes unused volumes, which hold local databases and other state that cannot be re-pulled.
+- id: kubernetes-containers.docker-system-prune-volumes
+  match:
+    command: docker system prune
+    aliases: [podman]
+    args_any: [--volumes]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Same data loss as volume prune, folded into a cleanup command.
+- id: kubernetes-containers.podman-system-reset
+  match:
+    command: podman system reset
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Wipes every container, image and volume in the podman store, volume data included.
+- id: kubernetes-containers.docker-push
+  match:
+    command_any: [docker push, docker image push]
+    aliases: [podman]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Publishes an image, which may carry source and baked-in secrets, to a registry.
+- id: kubernetes-containers.docker-build-push
+  match:
+    command_any: [docker build, docker buildx build]
+    args_regex: (^|\s)(--push(=true)?|--output(=|\s+)\S*type=registry)(\s|$|,)
+    globs: ['*--push*', '*type=registry*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Build and push in one step, same as docker push.
+- id: kubernetes-containers.docker-plugin-install
+  match:
+    command: docker plugin install
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Installs and runs a daemon plugin with the privileges it requests (often host network and mounts)
+    inside the root daemon.

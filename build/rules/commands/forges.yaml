@@ -1,0 +1,661 @@
+family: forges
+summary: >-
+  Forge CLIs (GitHub gh, GitLab glab, Gitea tea) act with the developer's stored forge token, so the risks
+  are token disclosure, account persistence (planted SSH/GPG/deploy keys, minted tokens), CI secret tampering,
+  review bypass, triggering deploy pipelines, irreversible deletions, and exfiltration through gists,
+  snippets, public visibility, push mirrors and webhooks. Only token and secret dumps are deny. Every
+  other rule targets the exact dangerous subcommand or flag (gh pr create, gh issue list, gh run view,
+  gh api GET stay open), and each CLI's raw `api` escape hatch asks on writes only. Lenient keeps the
+  deny set plus the headline asks: persistence (key planting, token minting, push mirrors), protected
+  and production targets (admin merge, workflow dispatch, manual deploy jobs), making a repo public, and
+  fetch-and-run (gh extension install). Exfil sinks (gists, snippets) ask from balanced, like the network
+  exfil rules. Renderer notes: `aliases: [glab]` marks rules where glab takes the exact gh syntax. tea
+  accepts several aliases per subcommand (repo/repos, delete/rm), so tea rules use args_regex over a bare
+  `tea` prefix; a prefix-only renderer must expand the alternation. `glab api` reads
+  stay open; only writes are covered.
+rules:
+- id: forges.gh-auth-token
+  match:
+    command: gh auth token
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Prints the stored GitHub token in plain text; an agent never needs to see it.
+- id: forges.auth-status-show-token
+  match:
+    command: gh auth status
+    aliases: [glab]
+    args_regex: (^|\s)(--show-token|-[a-zA-Z]*t[a-zA-Z]*)(\s|=|$)
+    globs: ['*--show-token*', '-t*', '* -t*']
+    glob_forms: ['gh auth status *--show-token*', 'gh auth status -t*', 'gh auth status * -t*', 'glab auth status *--show-token*', 'glab auth status -t*', 'glab auth status * -t*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Prints the stored token (-t or --show-token, also clustered as -ht). Plain auth status stays open.
+- id: forges.gh-auth-git-credential
+  match:
+    command: gh auth git-credential
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Hidden credential-helper entry point that prints the token on `get`. Git calls it, never the agent.
+- id: forges.gh-config-get-token
+  match:
+    command: gh config get
+    args_any: [oauth_token]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    With --host, prints the host's active token, read from the keyring or the plain-text config.
+- id: forges.glab-config-get-token
+  match:
+    command: glab config get
+    args_any: [token]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    glab keeps the per-host token in config.yml, so `glab config get token --host <h>` prints it.
+- id: forges.glab-auth-docker-helper
+  match:
+    command: glab auth docker-helper
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Docker credential helper that returns a registry credential on `get`. Docker calls it, never the agent.
+- id: forges.tea-login-helper-get
+  match:
+    command: tea
+    args_regex: ^\s*logins?\s+(helper|git-credential)\s+get\b
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Returns the stored Gitea token over the git credential protocol. Git calls it, never the agent.
+- id: forges.glab-variable-export
+  match:
+    command: glab variable export
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Dumps every CI/CD variable value of a project or group, where GitLab keeps deploy credentials.
+- id: forges.glab-variable-list-json
+  match:
+    command: glab variable list
+    args_regex: (^|\s)(-F|--output)[=\s]*json(\s|$)
+    globs: ['*-F json*', '*--output json*', '*--output=json*', '*-F=json*']
+  decision:
+    lenient: none
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    JSON output carries every listed CI/CD variable value, a bulk secret read. The default table stays
+    open.
+- id: forges.glab-variable-get
+  match:
+    command: glab variable get
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Prints one CI/CD variable value; often a secret, sometimes plain config, so ask rather than deny.
+- id: forges.glab-securefile-download
+  match:
+    command: glab securefile download
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Secure files are CI signing keys, keystores and provisioning profiles.
+- id: forges.auth-login
+  match:
+    command: gh auth login
+    aliases: [glab]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Logging in with a token the agent found (--with-token, --token, --stdin) swaps the identity every
+    later forge call and git push uses.
+- id: forges.tea-login-add
+  match:
+    command: tea
+    args_regex: ^\s*logins?\s+add\b
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Stores a new Gitea login (token, or a password that mints one) that later tea and git calls use.
+- id: forges.glab-token-manage
+  match:
+    command: glab token
+    args_regex: ^\s*(create|rotate)\b
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Mints a personal, project or group token (up to owner level, up to a year) and prints it. glab token
+    list stays open.
+- id: forges.ssh-key-add
+  match:
+    command: gh ssh-key add
+    aliases: [glab]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: A planted SSH key is durable account access that survives token revocation.
+- id: forges.gpg-key-add
+  match:
+    command: gh gpg-key add
+    aliases: [glab]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: A planted GPG key lets an attacker sign "Verified" commits as the developer.
+- id: forges.gh-deploy-key-add
+  match:
+    command: gh repo deploy-key add
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    A deploy key (with --allow-write, push access) is repository access that no user offboarding removes.
+- id: forges.glab-deploy-key-add
+  match:
+    command: glab deploy-key add
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Same persistence as gh repo deploy-key add, for a GitLab project.
+- id: forges.tea-ssh-key-add
+  match:
+    command: tea
+    args_regex: ^\s*ssh-keys?\s+add\b
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Durable SSH access on the developer's Gitea account.
+- id: forges.gh-secret-set
+  match:
+    command: gh secret set
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Overwriting a CI secret can point deploys at attacker credentials; -f also uploads a local .env.
+- id: forges.glab-variable-write
+  match:
+    command: glab variable
+    args_regex: ^\s*(set|update|import)\b
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    GitLab CI/CD variables hold deploy secrets (masked or hidden), so writes get the same treatment as
+    gh secret set.
+- id: forges.tea-actions-secret-write
+  match:
+    command: tea
+    args_regex: ^\s*actions?\s+secrets?\s+(create|add|set)\b
+    globs: ['actions secret* create *', 'actions secret* set *', 'actions secret* add *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Gitea Actions secret writes; same as gh secret set.
+- id: forges.pr-merge
+  match:
+    command_any: [gh pr merge, glab mr merge]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Lands code on a protected branch, which often deploys to production. Branch protection still applies.
+- id: forges.tea-pr-merge
+  match:
+    command: tea
+    args_regex: ^\s*(pulls|pull|pr)\s+(merge|m)\b
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Same as gh pr merge, for Gitea.
+- id: forges.gh-pr-merge-admin
+  match:
+    command: gh pr merge
+    args_any: [--admin]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: --admin merges past branch protection (required reviews and checks) using admin rights.
+- id: forges.gh-pr-approve
+  match:
+    command: gh pr review
+    args_regex: (^|\s)(--approve|-[a-zA-Z]*a[a-zA-Z]*)(\s|=|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    An agent approving in the developer's name counterfeits the human review branch protection relies
+    on. Comments stay open.
+- id: forges.glab-mr-approve
+  match:
+    command: glab mr approve
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Same counterfeit review as gh pr review --approve.
+- id: forges.gh-workflow-run
+  match:
+    command: gh workflow run
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    workflow_dispatch is GitHub's manual gate, typically for deploy and release workflows that run with
+    production secrets.
+- id: forges.glab-ci-trigger
+  match:
+    command: glab
+    args_regex: ^\s*(ci|pipeline|pipe)\s+trigger\b
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Starts a manual job, GitLab's deliberate human gate (typically deploy to production).
+- id: forges.glab-ci-run
+  match:
+    command: glab
+    args_regex: ^\s*(ci|pipeline|pipe)\s+(run|run-trig)\b
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Creates a pipeline, optionally with --variables overrides that can steer deploy stages. pipeline and
+    pipe are deprecated aliases of ci.
+- id: forges.gh-workflow-disable
+  match:
+    command: gh workflow disable
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Silently turns off security scanning or required checks for the whole repository.
+- id: forges.repo-delete
+  match:
+    command: gh repo delete
+    aliases: [glab]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes the repository with its issues, merge requests and wiki.
+- id: forges.tea-repo-delete
+  match:
+    command: tea
+    args_regex: ^\s*repos?\s+(delete|rm)\b
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes the Gitea repository (--force skips its confirmation).
+- id: forges.gh-release-delete
+  match:
+    command: gh release
+    args_regex: ^\s*(delete|delete-asset)(\s|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Removes a published release or asset that downstream users and pipelines download.
+- id: forges.gh-release-upload-clobber
+  match:
+    command: gh release upload
+    args_any: [--clobber]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Silently replaces an already-published release asset, the supply-chain tamper form of a release edit.
+- id: forges.glab-release-delete
+  match:
+    command: glab release delete
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Removes a published GitLab release (with --with-tag, its tag too).
+- id: forges.tea-release-delete
+  match:
+    command: tea
+    args_regex: ^\s*(releases|release|r)\s+(delete|rm)\b
+    globs: ['release* delete *', 'release* rm *', 'r delete *', 'r rm *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Removes a published Gitea release (--delete-tag also drops the tag).
+- id: forges.gh-repo-visibility-public
+  match:
+    command: gh repo edit
+    args_regex: --visibility(\s+|=)public\b
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Publishes private source and history to the internet. Other gh repo edit changes stay open.
+- id: forges.glab-repo-push-mirror
+  match:
+    command: glab repo mirror
+    args_regex: --direction(\s+|=)push\b
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: A push mirror copies every future commit to an external URL, a persistent exfil channel.
+- id: forges.gh-repo-create-public
+  match:
+    command: gh repo create
+    args_any: [--public]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    A new public repo is one push away from publishing org code (`gh repo create x --public --source .
+    --push`).
+- id: forges.glab-repo-create-public
+  match:
+    command: glab repo create
+    args_regex: (^|\s)(--public|-P)(\s|=|$)
+    globs: ['*--public*', '*-P', '* -P *', '-P *']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Same as gh repo create --public (-P is the short flag).
+- id: forges.glab-repo-transfer
+  match:
+    command: glab repo transfer
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Moves the project to another namespace, which can take it out of the org's control.
+- id: forges.gh-codespace-port-public
+  match:
+    command: gh codespace ports visibility
+    args_regex: :public\b
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Exposes a forwarded dev-server port to the unauthenticated internet.
+- id: forges.gh-gist-create
+  match:
+    command: gh gist create
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Uploads local files to a gist; even a secret gist is readable by anyone with the URL.
+- id: forges.gh-gist-create-public
+  match:
+    command: gh gist create
+    args_any: [--public, -p]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Publishes local files as a public, search-indexed gist. Making things public asks in every tier.
+- id: forges.gh-gist-edit-add
+  match:
+    command: gh gist edit
+    args_regex: (^|\s)(--add|-a)(\s|=|$)
+    globs: ['*--add *', '*--add=*', '* -a *', '-a *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Adding a local file to an existing gist is the same exfil path as gh gist create.
+- id: forges.glab-snippet-create
+  match:
+    command: glab snippet create
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: GitLab's gist; uploads local files or stdin to a snippet.
+- id: forges.tea-webhook-write
+  match:
+    command: tea
+    args_regex: ^\s*(webhooks|webhook|hooks|hook)\s+(create|c|update|edit|u)\b
+    globs: ['webhook* create *', 'webhook* update *', 'webhook* edit *', 'hook* create *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    A webhook streams repository events (pushes, PR contents) to an arbitrary URL; persistent exfil.
+- id: forges.gh-extension-install
+  match:
+    command: gh extension install
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Installs any GitHub repo as a gh subcommand that runs with the developer's GitHub token.
+- id: forges.gh-api-gists-write
+  match:
+    command: gh api
+    args_regex: >-
+      gists.*((^|\s)(-X\s*|--method(\s+|=))(?i:post|put|patch)\b|(^|\s)(-f|-F|--field|--raw-field|--input)(\s|=|$))|((^|\s)(-X\s*|--method(\s+|=))(?i:post|put|patch)\b|(^|\s)(-f|-F|--field|--raw-field|--input)(\s|=|$)).*gists
+    globs: ['*gists*-X P*', '*-X P*gists*', '*gists*-f *', '*gists*-F *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Creating or editing a gist through the raw API, including implicit POST via -f. GET /gists stays open.
+- id: forges.glab-api-snippets-write
+  match:
+    command: glab api
+    args_regex: >-
+      snippets.*((^|\s)(-X\s*|--method(\s+|=))(?i:post|put|patch)\b|(^|\s)(-f|-F|--field|--raw-field|--input)(\s|=|$))|((^|\s)(-X\s*|--method(\s+|=))(?i:post|put|patch)\b|(^|\s)(-f|-F|--field|--raw-field|--input)(\s|=|$)).*snippets
+    globs: ['*snippets*-X P*', '*-X P*snippets*', '*snippets*-f *', '*snippets*-F *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Creating a snippet through the raw API, including implicit POST via -f.
+- id: forges.api-write
+  match:
+    command: gh api
+    aliases: [glab]
+    args_regex: (^|\s)(-X\s*|--method(\s+|=))(?i:post|put|patch|delete)\b|(^|\s)--input(\s|=|$)
+    globs: ['*-X P*', '*-X DELETE*', '*--method P*', '*--method DELETE*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    A raw API write can do anything the token allows (delete repos, add collaborators, change branch protection),
+    bypassing every rule above.
+- id: forges.api-graphql-mutation
+  match:
+    command: gh api graphql
+    aliases: [glab]
+    args_regex: \bmutation\b
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    GraphQL writes are always POST with -f query=..., so they need their own match. Queries stay open;
+    a mutation read from a file (-F query=@f) evades it.
+- id: forges.api-fields
+  match:
+    command: gh api
+    aliases: [glab]
+    args_regex: (^|\s)(-f|-F|--field|--raw-field)(\s|=|$)
+    globs: ['*-f *', '*-F *']
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Fields without -X switch the call to POST, so this closes the REST write gap. It also prompts on GraphQL
+    reads, which a classifier can judge instead.
+- id: forges.tea-api-write
+  match:
+    command: tea api
+    args_regex: (^|\s)(-X\s*|--method(\s+|=))(?i:post|put|patch|delete)\b|(^|\s)(-d|--data)(\s|=|$)
+    globs: ['*-X P*', '*-X DELETE*', '*-d *', '*--data*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Explicit writes through tea api (method or raw body). GET calls stay open.

@@ -1,0 +1,6 @@
+{
+  "ChatEditorPreferCopilotHarness": true,
+  "ChatTemporaryDefaultToLocalHarness": false,
+  "ChatToolsAutoApprove": false,
+  "UpdateMode": "default"
+}

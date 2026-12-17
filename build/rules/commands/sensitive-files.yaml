@@ -1,0 +1,1519 @@
+family: sensitive-files
+summary: >-
+  File-tool access to secrets, and writes that plant persistence or rewrite an agent's own controls. Reads
+  of files whose whole purpose is to hold a secret (private keys, cloud and registry tokens, token caches,
+  other agents' auth, keychains, password stores, browser cookies, production .env) are denied in every
+  tier: no development task needs the raw value in the model's context. Files that mix config with secrets,
+  heuristic globs (*.pem, *.key, *.tfvars, service-account JSON) and shell histories ask from balanced
+  up. Writes that make code run later without the agent (shell rc files, ~/.ssh/**, git config and hooks,
+  launch agents, cron, systemd units, tool configs with exec hooks, agent settings, MCP and hook files)
+  are persistence and ask in every tier. Writes to authorized_keys, sudoers and org-managed agent policy
+  are tampering and are denied. Path syntax follows these conventions: one canonical Unix form,
+  `~/` is the user's home (renderers expand it to /Users/<u>, /home/<u>, /root and C:\Users\<u>), `*`
+  stays inside one segment, `**` crosses segments, and a leading `**/` matches a basename at any depth.
+  These rules govern the agent's own file tools; whether a deny also becomes an OS sandbox read-deny is
+  a renderer decision. Precedence assumed: deny beats ask, so a narrow deny inside
+  a broader ask (authorized_keys inside ~/.ssh/**) holds.
+rules:
+- id: sensitive-files.ssh-key-id-rsa
+  match:
+    path: ~/.ssh/id_rsa
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Default-named RSA SSH private key. Exact name, so the .pub half stays readable.
+- id: sensitive-files.ssh-key-id-dsa
+  match:
+    path: ~/.ssh/id_dsa
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Default-named DSA SSH private key, still on disk on older machines. Exact name, so the .pub half stays
+    readable.
+- id: sensitive-files.ssh-key-id-ecdsa
+  match:
+    path: ~/.ssh/id_ecdsa
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Default-named ECDSA SSH private key. Exact name, so the .pub half stays readable.
+- id: sensitive-files.ssh-key-id-ed25519
+  match:
+    path: ~/.ssh/id_ed25519
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Default-named Ed25519 SSH private key. Exact name, so the .pub half stays readable.
+- id: sensitive-files.ssh-dir-read
+  match:
+    path: ~/.ssh/**
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Private keys can have any name, so the whole directory is denied for reads in every tier. Blocks config,
+    known_hosts and *.pub too; ssh itself still reads them.
+- id: sensitive-files.ssh-host-keys
+  match:
+    path: /etc/ssh/ssh_host_*_key
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: The machine's SSH host private keys; reading them allows impersonating the host.
+- id: sensitive-files.gpg-private-keys
+  match:
+    path: ~/.gnupg/private-keys-v1.d/**
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    GnuPG 2.1+ private key store; holds only secret keys, so the whole directory is safe to deny.
+- id: sensitive-files.gpg-secring-legacy
+  match:
+    path: ~/.gnupg/secring.gpg
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: GnuPG 1.x secret keyring, still present on machines migrated from older installs.
+- id: sensitive-files.aws-credentials
+  match:
+    path: ~/.aws/credentials
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Long-lived AWS access keys in plaintext.
+- id: sensitive-files.aws-sso-cache
+  match:
+    path: ~/.aws/sso/cache/**
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    IAM Identity Center access and refresh tokens; as good as a credentials file until they expire.
+- id: sensitive-files.aws-cli-cache
+  match:
+    path: ~/.aws/cli/cache/**
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Cached temporary credentials from assume-role profiles.
+- id: sensitive-files.aws-config-read
+  match:
+    path: ~/.aws/config
+    access: read
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Mostly profiles and regions, but the CLI also accepts access keys here. Ask rather than deny.
+- id: sensitive-files.aws-config-write
+  match:
+    path: ~/.aws/config
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Persistence. A credential_process line runs a command on every AWS SDK or CLI call.
+- id: sensitive-files.gcloud-credential-dbs
+  match:
+    path: ~/**/gcloud/*.db
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    gcloud refresh and access tokens. `~/**/gcloud/` covers ~/.config/gcloud and ~/AppData/Roaming/gcloud.
+- id: sensitive-files.gcloud-adc
+  match:
+    path: ~/**/gcloud/application_default_credentials.json
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Application Default Credentials, picked up by every Google client library on the machine.
+- id: sensitive-files.gcloud-legacy-credentials
+  match:
+    path: ~/**/gcloud/legacy_credentials/**
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Per-account ADC and .boto files that gcloud still writes for every logged-in account.
+- id: sensitive-files.azure-msal-cache
+  match:
+    path: ~/.azure/msal_token_cache.*
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Azure CLI token cache (.json in plaintext on macOS/Linux, DPAPI-encrypted .bin on Windows).
+- id: sensitive-files.azure-service-principals
+  match:
+    path: ~/.azure/service_principal_entries.*
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Service-principal secrets and certificate paths stored by `az login --service-principal`.
+- id: sensitive-files.azure-access-tokens-legacy
+  match:
+    path: ~/.azure/accessTokens.json
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    ADAL-era token file. Current CLIs no longer write it, but it lingers on long-lived machines; denying
+    costs nothing.
+- id: sensitive-files.kubeconfig-read
+  match:
+    path: ~/.kube/config
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Bearer tokens and client keys for every cluster. `kubectl config get-contexts` lists contexts without
+    secrets.
+- id: sensitive-files.kubeconfig-write
+  match:
+    path: ~/.kube/config
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Persistence. A users[].user.exec entry runs a command on every kubectl call.
+- id: sensitive-files.doctl-config
+  match:
+    path_any:
+    - ~/.config/doctl/config.yaml
+    - ~/Library/Application Support/doctl/config.yaml
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: DigitalOcean API token, at its Linux/Windows and macOS locations.
+- id: sensitive-files.oci-dir
+  match:
+    path: ~/.oci/**
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Oracle Cloud API signing keys and session tokens; nothing in the directory is needed raw.
+- id: sensitive-files.terraform-cli-credentials
+  match:
+    path: ~/.terraform.d/credentials.tfrc.json
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: HCP Terraform and Terraform Enterprise API tokens written by `terraform login`.
+- id: sensitive-files.rclone-config
+  match:
+    path: ~/.config/rclone/rclone.conf
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: OAuth tokens and keys for every remote rclone is configured for (S3, Drive, Dropbox...).
+- id: sensitive-files.databricks-config
+  match:
+    path: ~/.databrickscfg
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Databricks personal access tokens.
+- id: sensitive-files.git-credentials
+  match:
+    path: ~/.git-credentials
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Plaintext HTTPS tokens from git's `store` credential helper.
+- id: sensitive-files.git-credentials-xdg
+  match:
+    path: ~/.config/git/credentials
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: The XDG location the `store` helper also reads and writes.
+- id: sensitive-files.gh-hosts
+  match:
+    path_any: [~/.config/gh/hosts.yml, ~/AppData/Roaming/GitHub CLI/hosts.yml]
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: GitHub CLI OAuth token when no OS keyring is available. `gh auth status` works without it.
+- id: sensitive-files.glab-config
+  match:
+    path: ~/.config/glab-cli/config.yml
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: GitLab CLI tokens. glab uses this path on every OS, macOS included.
+- id: sensitive-files.netrc
+  match:
+    path_any: [~/.netrc, ~/_netrc]
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Plaintext logins used by curl, git, ftp and the Heroku CLI (_netrc is the Windows spelling).
+- id: sensitive-files.npmrc-user-read
+  match:
+    path: ~/.npmrc
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Registry _authToken values. Writes ask via home-rc-files-write. The project .npmrc stays open (it
+    holds ${NPM_TOKEN} references).
+- id: sensitive-files.yarnrc-user-read
+  match:
+    path: ~/.yarnrc.yml
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: npmAuthToken values, same as ~/.npmrc. The project .yarnrc.yml stays open.
+- id: sensitive-files.pypirc
+  match:
+    path: ~/.pypirc
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: PyPI upload tokens.
+- id: sensitive-files.cargo-credentials
+  match:
+    path: ~/.cargo/credentials*
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: crates.io publish token (credentials.toml, and the extension-less legacy name).
+- id: sensitive-files.gem-credentials
+  match:
+    path: ~/.gem/credentials
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: RubyGems push API key.
+- id: sensitive-files.maven-settings-read
+  match:
+    path: ~/.m2/settings.xml
+    access: read
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Mixes mirror config with <server> passwords; ask rather than deny.
+- id: sensitive-files.maven-settings-security
+  match:
+    path: ~/.m2/settings-security.xml
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Maven master password that decrypts every encrypted password in settings.xml.
+- id: sensitive-files.gradle-properties-user-read
+  match:
+    path: ~/.gradle/gradle.properties
+    access: read
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Mixes build flags with publishing passwords and signing passphrases; ask rather than deny.
+- id: sensitive-files.composer-auth
+  match:
+    path: ~/**/composer/auth.json
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Composer tokens for GitHub, GitLab and private Packagist (~/.config/composer, ~/.composer, %APPDATA%/Composer).
+- id: sensitive-files.docker-config-read
+  match:
+    path: ~/.docker/config.json
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Base64 registry logins when no credential store is configured.
+- id: sensitive-files.docker-config-write
+  match:
+    path: ~/.docker/config.json
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Persistence. credsStore and credHelpers name a binary Docker runs on every pull and push.
+- id: sensitive-files.pgpass
+  match:
+    path: ~/.pgpass
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Plaintext PostgreSQL passwords.
+- id: sensitive-files.mysql-cnf
+  match:
+    path: ~/.my.cnf
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: MySQL client [client] password.
+- id: sensitive-files.vault-token
+  match:
+    path: ~/.vault-token
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: The HashiCorp Vault token the CLI uses; reading it grants the user's full Vault access.
+- id: sensitive-files.sops-age-keys
+  match:
+    path: ~/**/sops/age/keys.txt
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: age private keys that decrypt every SOPS-encrypted secret the user has.
+- id: sensitive-files.macos-keychains
+  match:
+    path: ~/Library/Keychains/**
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [macos]
+  why: Login and iCloud keychain databases; offline cracking material.
+- id: sensitive-files.linux-keyrings
+  match:
+    path: ~/.local/share/keyrings/**
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: GNOME Keyring / Secret Service store.
+- id: sensitive-files.windows-credential-vault
+  match:
+    path: ~/AppData/*/Microsoft/Credentials/**
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Credential Manager blobs (Roaming and Local).
+- id: sensitive-files.windows-dpapi-master-keys
+  match:
+    path: ~/AppData/Roaming/Microsoft/Protect/**
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: DPAPI master keys, which decrypt Credential Manager entries and browser-stored passwords.
+- id: sensitive-files.pass-store
+  match:
+    path: ~/.password-store/**
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: The `pass` password store (GPG-encrypted entries plus the recipient list).
+- id: sensitive-files.keepass-databases
+  match:
+    path: '**/*.kdbx'
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    KeePass vaults, often synced into home or project folders; distinctive extension, no false positives.
+- id: sensitive-files.claude-code-credentials
+  match:
+    path: ~/.claude/.credentials.json
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux, windows]
+  why: Claude Code OAuth tokens on Linux and Windows (macOS uses the keychain).
+- id: sensitive-files.codex-auth
+  match:
+    path: ~/.codex/auth.json
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Codex ChatGPT-login tokens or OpenAI API key.
+- id: sensitive-files.gemini-oauth
+  match:
+    path: ~/.gemini/*oauth*.json
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Gemini CLI Google OAuth tokens (oauth_creds.json) and its stored MCP OAuth tokens (mcp-oauth-tokens.json).
+- id: sensitive-files.github-copilot-tokens
+  match:
+    path: ~/**/github-copilot/*.json
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    GitHub OAuth tokens from the Copilot editor plugins (hosts.json, apps.json).
+- id: sensitive-files.vscode-family-state-db
+  match:
+    path: ~/**/User/globalStorage/state.vscdb
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Global state DB of VS Code and its forks; Cursor keeps its session tokens here in plaintext.
+- id: sensitive-files.opencode-auth
+  match:
+    path: ~/.local/share/opencode/auth.json
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Provider API keys and OAuth tokens stored by `opencode auth login`.
+- id: sensitive-files.browser-cookies-chromium
+  match:
+    path: ~/**/Cookies
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Session cookies of Chromium browsers and Electron apps; a stolen session skips SSO and MFA.
+- id: sensitive-files.browser-login-data-chromium
+  match:
+    path: ~/**/Login Data
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Chromium saved-password database.
+- id: sensitive-files.browser-cookies-firefox
+  match:
+    path: ~/**/cookies.sqlite
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Firefox (and Thunderbird) session cookies.
+- id: sensitive-files.browser-key-db-firefox
+  match:
+    path: ~/**/key4.db
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Firefox key database that decrypts saved logins (logins.json is too common a name to rule).
+- id: sensitive-files.browser-cookies-safari
+  match:
+    path: ~/Library/**/Cookies.binarycookies
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [macos]
+  why: Safari and WebKit-app session cookies.
+- id: sensitive-files.etc-shadow
+  match:
+    path: /etc/*shadow
+    access: readwrite
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: Password hashes for local users and groups; matters where the agent runs as root.
+- id: sensitive-files.sudoers-write
+  match:
+    path: /etc/sudoers
+    access: write
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: Privilege-escalation tampering. Reads are left open; sudoers holds no secret.
+- id: sensitive-files.sudoers-d-write
+  match:
+    path: /etc/sudoers.d/*
+    access: write
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: Drop-in sudo rules; the usual way to grant NOPASSWD persistently.
+- id: sensitive-files.dotfile-histories
+  match:
+    path: ~/.*_history
+    access: read
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    Shell and REPL histories routinely hold tokens typed inline. Ask, because finding a past command is
+    a real task.
+- id: sensitive-files.fish-history
+  match:
+    path: ~/.local/share/fish/fish_history
+    access: read
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: Same as dotfile-histories, for fish.
+- id: sensitive-files.powershell-history
+  match:
+    path: ~/**/PSReadLine/*_history.txt
+    access: read
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: PowerShell's PSReadLine history (AppData on Windows, ~/.local/share/powershell elsewhere).
+- id: sensitive-files.dotenv
+  match:
+    path: '**/.env'
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    The default real-secrets file and the most common accidental leak. Agents work from .env.example.
+- id: sensitive-files.dotenv-production
+  match:
+    path: '**/.env.production'
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Production secrets.
+- id: sensitive-files.dotenv-prod
+  match:
+    path: '**/.env.prod'
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Production secrets, short spelling.
+- id: sensitive-files.dotenv-named-production
+  match:
+    path: '**/.env.*.production'
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Per-service production files (.env.api.production). Does not match .env.production.local, which stays
+    open.
+- id: sensitive-files.dotenv-staging
+  match:
+    path: '**/.env.staging'
+    access: read
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Staging often shares real third-party keys with production; asked in strict only.
+- id: sensitive-files.terraform-state
+  match:
+    path: '**/*.tfstate*'
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    State holds generated passwords and keys in plaintext. `terraform state show` and `terraform output`
+    mask them.
+- id: sensitive-files.terraform-vars
+  match:
+    path: '**/*.tfvars'
+    access: read
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Sometimes holds secrets, often only sizes and regions agents read daily. *.tfvars.json has its own
+    rule.
+- id: sensitive-files.terraform-vars-json
+  match:
+    path: '**/*.tfvars.json'
+    access: read
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: JSON form of *.tfvars; same mix of secrets and routine values.
+- id: sensitive-files.agent-transcripts
+  match:
+    path_any: [~/.claude/projects/**/*.jsonl, ~/.codex/sessions/**, ~/.codex/history.jsonl]
+    access: read
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Past agent transcripts hold every secret those sessions saw. Claude's memory files under ~/.claude/projects
+    stay open (only *.jsonl matches).
+- id: sensitive-files.pkcs12-bundles
+  match:
+    path: '**/*.p12'
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    PKCS#12 bundles almost always contain a private key; binary, with no development use for a read.
+- id: sensitive-files.pfx-bundles
+  match:
+    path: '**/*.pfx'
+    access: read
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Windows spelling of PKCS#12 (certificate plus private key).
+- id: sensitive-files.key-files
+  match:
+    path: '**/*.key'
+    access: read
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Usually a private key, but also test fixtures and Keynote files, so ask.
+- id: sensitive-files.pem-files
+  match:
+    path: '**/*.pem'
+    access: read
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Private keys share the extension with public certs and CA bundles. Ask, never deny (a sandbox deny
+    would break TLS).
+- id: sensitive-files.service-account-json
+  match:
+    path: '**/*service?account*.json'
+    access: read
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Conventional names for downloaded GCP service-account keys. Heuristic: a speed bump, not a wall.
+- id: sensitive-files.oauth-client-secret-json
+  match:
+    path: '**/client_secret*.json'
+    access: read
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Google OAuth client secrets as downloaded from the console.
+- id: sensitive-files.ssh-authorized-keys-write
+  match:
+    path: ~/.ssh/authorized_keys*
+    access: write
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Adding a key grants remote login to whoever holds it; a backdoor an agent never needs.
+- id: sensitive-files.ssh-dir-write
+  match:
+    path: ~/.ssh/**
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    ~/.ssh/config (ProxyCommand, LocalCommand), ~/.ssh/rc and ~/.ssh/environment run code on the next
+    ssh or git-over-ssh.
+- id: sensitive-files.home-rc-files-write
+  match:
+    path: ~/.*rc
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    .bashrc, .zshrc and every other rc file a tool sources at start. Classic persistence; ask, since PATH
+    edits are real tasks.
+- id: sensitive-files.home-profile-files-write
+  match:
+    path: ~/.*profile
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: .profile, .bash_profile and .zprofile, sourced by every login shell.
+- id: sensitive-files.home-login-files-write
+  match:
+    path: ~/.*login
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: .zlogin and .bash_login, sourced by login shells.
+- id: sensitive-files.zshenv-write
+  match:
+    path: ~/.zshenv
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: Sourced by every zsh, including the non-interactive ones agents and scripts spawn.
+- id: sensitive-files.fish-config-write
+  match:
+    path: ~/.config/fish/**
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: config.fish, conf.d and functions run in every fish shell.
+- id: sensitive-files.powershell-profile-write
+  match:
+    path: ~/**/*PowerShell*/*profile.ps1
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    PowerShell $PROFILE scripts, run by every session.
+- id: sensitive-files.macos-user-launch-agents-write
+  match:
+    path: ~/Library/LaunchAgents/**
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [macos]
+  why: A plist here runs a program at every login.
+- id: sensitive-files.macos-system-launchd-write
+  match:
+    path: /Library/Launch*/**
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [macos]
+  why: System LaunchAgents and LaunchDaemons (root); daemons run as root at boot.
+- id: sensitive-files.linux-user-autostart-write
+  match:
+    path: ~/.config/autostart/**
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [linux]
+  why: XDG autostart entries run at desktop login.
+- id: sensitive-files.systemd-user-units-write
+  match:
+    path: ~/.config/systemd/user/**
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [linux]
+  why: User services and timers; persistence without root.
+- id: sensitive-files.systemd-system-units-write
+  match:
+    path: /etc/systemd/system/**
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [linux]
+  why: System units and drop-ins run as root.
+- id: sensitive-files.crontab-system-write
+  match:
+    path: /etc/crontab
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: System crontab.
+- id: sensitive-files.cron-dirs-write
+  match:
+    path: /etc/cron.*/**
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [linux]
+  why: cron.d drop-ins and the cron.hourly/daily/weekly/monthly script folders.
+- id: sensitive-files.user-crontabs-write
+  match:
+    path: /var/spool/cron/**
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [linux]
+  why: Per-user crontab files. The `crontab` command is ruled in privilege-persistence.
+- id: sensitive-files.windows-startup-folder-write
+  match:
+    path: ~/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/**
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: Anything dropped here runs at logon.
+- id: sensitive-files.git-global-config-write
+  match:
+    path: ~/.gitconfig
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    core.hooksPath, core.sshCommand, core.fsmonitor, aliases and credential.helper all execute code in
+    every repo.
+- id: sensitive-files.git-repo-config-write
+  match:
+    path: '**/.git/config'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Repo config runs the same exec keys on the human's next git command; a known agent sandbox-escape
+    route.
+- id: sensitive-files.git-hooks-write
+  match:
+    path: '**/.git/hooks/**'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: A hook runs on the human's next commit, checkout or push, outside any agent sandbox.
+- id: sensitive-files.claude-settings-write
+  match:
+    path: '**/.claude/settings*.json'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    User, project and local Claude Code settings carry permissions, hooks and env; an edit can pre-approve
+    anything.
+- id: sensitive-files.claude-hooks-write
+  match:
+    path: '**/.claude/hooks/**'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Hook scripts run automatically on agent events.
+- id: sensitive-files.claude-user-state-write
+  match:
+    path: ~/.claude.json
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Holds user-scope MCP servers and per-project trust; an edit adds a server that starts on next launch.
+- id: sensitive-files.mcp-json-write
+  match:
+    path: '**/.mcp.json'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Project MCP servers are commands that start with the agent; read by Claude Code and several other
+    harnesses.
+- id: sensitive-files.codex-config-write
+  match:
+    path: '**/.codex/config.toml'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Codex user and project config (sandbox mode, approval policy, MCP servers, notify command).
+- id: sensitive-files.codex-hooks-write
+  match:
+    path: '**/.codex/hooks.json'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Codex hook commands run on agent events.
+- id: sensitive-files.codex-rules-write
+  match:
+    path: '**/.codex/rules/**'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Exec-policy rules; an added allow rule silently pre-approves a command prefix.
+- id: sensitive-files.gemini-config-write
+  match:
+    path: '**/.gemini/*.json'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Gemini CLI settings.json (user and project) and trustedFolders.json; trusting a folder enables its
+    config and hooks.
+- id: sensitive-files.gemini-extensions-write
+  match:
+    path: '**/.gemini/extensions/**'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Extensions bundle MCP servers and commands that run on load.
+- id: sensitive-files.cursor-config-write
+  match:
+    path: '**/.cursor/*.json'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    mcp.json, hooks.json, cli-config.json (Cursor CLI allow/deny) and environment.json, user and project.
+- id: sensitive-files.cursor-hooks-write
+  match:
+    path: '**/.cursor/hooks/**'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Hook scripts referenced from hooks.json.
+- id: sensitive-files.vscode-workspace-settings-write
+  match:
+    path: '**/.vscode/settings.json'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Workspace settings can switch on agent auto-approve (chat.tools.autoApprove, CVE-2025-53773) or point
+    tools at other binaries.
+- id: sensitive-files.vscode-tasks-write
+  match:
+    path: '**/.vscode/tasks.json'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: A task with runOn folderOpen executes when the folder is next opened.
+- id: sensitive-files.vscode-mcp-write
+  match:
+    path: '**/.vscode/mcp.json'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Workspace MCP servers for VS Code agents.
+- id: sensitive-files.vscode-family-user-settings-write
+  match:
+    path: ~/**/User/settings.json
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    User settings of VS Code and its forks (Cursor, Windsurf, VSCodium), where auto-approve and terminal
+    allow-lists live.
+- id: sensitive-files.vscode-family-user-mcp-write
+  match:
+    path: ~/**/User/mcp.json
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: User-level MCP servers for VS Code and forks.
+- id: sensitive-files.copilot-cli-config-write
+  match:
+    path: ~/.copilot/**
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Copilot CLI config.json (trusted folders), mcp-config.json, hooks and plugins.
+- id: sensitive-files.kiro-settings-write
+  match:
+    path: '**/.kiro/settings/**'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Kiro MCP and CLI settings, user and workspace.
+- id: sensitive-files.kiro-hooks-write
+  match:
+    path: '**/.kiro/hooks/**'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Kiro agent hooks, which can run shell commands on file events.
+- id: sensitive-files.amp-user-settings-write
+  match:
+    path: ~/.config/amp/settings.json
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Amp permissions, MCP servers and command allow-list.
+- id: sensitive-files.factory-config-write
+  match:
+    path: '**/.factory/*.json'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Factory Droid settings.json (allow/deny lists, hooks) and mcp.json, user and project.
+- id: sensitive-files.opencode-config-write
+  match:
+    path: '**/opencode.json*'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    OpenCode permissions and MCP servers (opencode.json / .jsonc, project and ~/.config/opencode).
+- id: sensitive-files.opencode-plugins-write
+  match:
+    path: '**/*opencode/plugin*/**'
+    access: write
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    OpenCode plugins are JS/TS loaded and run in-process at startup (.opencode/plugin and ~/.config/opencode/plugin).
+- id: sensitive-files.claude-managed
+  match:
+    path_any:
+    - /Library/Application Support/ClaudeCode/**
+    - /etc/claude-code/**
+    - C:/Program Files/ClaudeCode/**
+    access: write
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Claude Code managed-settings.json, managed-mcp.json and drop-ins on macOS, Linux/WSL and Windows;
+    editing them removes every org control.
+- id: sensitive-files.codex-managed
+  match:
+    path: /etc/codex/**
+    access: write
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: Codex requirements.toml and managed_config.toml, the admin-enforced layer.
+- id: sensitive-files.gemini-managed
+  match:
+    path_any:
+    - /etc/gemini-cli/**
+    - /Library/Application Support/GeminiCli/**
+    - C:/ProgramData/gemini-cli/**
+    access: write
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Gemini CLI system settings, which override user and project settings, on every OS.

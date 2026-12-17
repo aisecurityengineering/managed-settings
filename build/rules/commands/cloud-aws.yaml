@@ -1,0 +1,694 @@
+family: cloud-aws
+summary: >-
+  AWS CLI actions with a security consequence: reading secret values or live credentials, minting credentials,
+  granting IAM privileges, switching off audit and detection, exposing data publicly or to other accounts,
+  remote shells, and deletes that cannot be undone. Deny covers secret reads, long-lived credential creation
+  and security-tooling tampering. Lenient asks only on the headline risks: IAM grants, public or cross-account
+  exposure, persistence, and fleet-wide root execution. Balanced and strict add the long tail (temporary
+  credential prints, remote shells, Lambda code changes, detection weakening, irreversible deletes). Rules
+  match only the dangerous form where one exists (--with-decryption, --skip-final-snapshot, --recursive,
+  a world-open CIDR, a public ACL). Read-only describe, list and get calls, and reversible changes, get
+  no rule. The renderer adds aws.exe, absolute paths and wrappers.
+rules:
+- id: cloud-aws.secretsmanager-get-secret-value
+  match:
+    command_any:
+    - aws secretsmanager get-secret-value
+    - aws secretsmanager batch-get-secret-value
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Prints Secrets Manager secrets in plaintext into the agent's context and transcript.
+- id: cloud-aws.ssm-get-parameter-decrypt
+  match:
+    command_any: [aws ssm get-parameter, aws ssm get-parameters, aws ssm get-parameters-by-path, aws ssm
+        get-parameter-history]
+    args_any: [--with-decryption]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Decrypts SecureString parameters, current or past. Without the flag only ciphertext comes back, so
+    that form stays open.
+- id: cloud-aws.kms-decrypt
+  match:
+    command: aws kms decrypt
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Returns KMS-protected plaintext, which is almost always a secret or a data key.
+- id: cloud-aws.configure-export-credentials
+  match:
+    command: aws configure export-credentials
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Prints the active access key, secret and session token; the command form of reading ~/.aws/credentials.
+- id: cloud-aws.configure-get-secret
+  match:
+    command: aws configure get
+    args_regex: (?i)aws_secret_access_key|aws_session_token
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Prints the stored secret key or session token. Reading region, output or the key ID stays open.
+- id: cloud-aws.ec2-get-password-data-decrypt
+  match:
+    command: aws ec2 get-password-data
+    args_any: [--priv-launch-key]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Decrypts and prints a Windows instance's Administrator password. Without the key flag only ciphertext
+    comes back.
+- id: cloud-aws.iam-create-long-lived-credential
+  match:
+    command_any:
+    - aws iam create-access-key
+    - aws iam create-service-specific-credential
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Mints a long-lived access key or service credential and prints its secret. Persistence that belongs
+    in IaC or a human's hands.
+- id: cloud-aws.iam-login-profile
+  match:
+    command_any: [aws iam create-login-profile, aws iam update-login-profile]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Sets or resets an IAM user's console password, a persistence backdoor or a takeover of that user.
+- id: cloud-aws.sts-get-federation-token
+  match:
+    command: aws sts get-federation-token
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Prints credentials that last up to 36 hours and survive deletion of the key that minted them, a known
+    persistence technique.
+- id: cloud-aws.temporary-credential-print
+  match:
+    command_any: [aws sts get-session-token, aws sts assume-role, aws sso get-role-credentials]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Prints short-lived credentials, possibly for a more privileged or cross-account role. Profile-based
+    use (--profile) is not affected.
+- id: cloud-aws.ecr-get-login-password
+  match:
+    command_any: [aws ecr get-login-password, aws ecr get-authorization-token]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Prints a 12-hour registry token, usually piped straight into docker login. Short-lived, so strict
+    asks.
+- id: cloud-aws.configure-set-credential-process
+  match:
+    command: aws configure set
+    args_regex: credential_process
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    credential_process runs a command every time the profile is used, so setting it is code-execution
+    persistence.
+- id: cloud-aws.iam-grant
+  match:
+    command_any:
+    - aws iam attach-user-policy
+    - aws iam attach-role-policy
+    - aws iam attach-group-policy
+    - aws iam put-user-policy
+    - aws iam put-role-policy
+    - aws iam put-group-policy
+    - aws iam add-user-to-group
+    - aws iam set-default-policy-version
+    - aws iam delete-user-permissions-boundary
+    - aws iam delete-role-permissions-boundary
+    glob_forms: ["aws iam attach-*-policy *", "aws iam put-*-policy *", "aws iam add-user-to-group *", "aws iam set-default-policy-version *", "aws iam delete-*-permissions-boundary *"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Grants or widens IAM permissions (managed or inline policy, group membership, an older policy version,
+    boundary removal), the direct privilege-escalation path.
+- id: cloud-aws.iam-create-policy-version-default
+  match:
+    command: aws iam create-policy-version
+    args_any: [--set-as-default]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Rewrites a managed policy and activates it at once for every attached principal. A non-default version
+    stays inert and open.
+- id: cloud-aws.iam-update-assume-role-policy
+  match:
+    command: aws iam update-assume-role-policy
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Changes who may assume a role. Trusting an outside account is a cross-account backdoor.
+- id: cloud-aws.iam-create-role
+  match:
+    command: aws iam create-role
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    The trust policy is set at creation, so a role trusting an outside account is in place before the
+    later grant prompt shows any of it.
+- id: cloud-aws.kms-put-key-policy
+  match:
+    command: aws kms put-key-policy
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Can grant decrypt to an outside account, or lock every admin out of the key and the data it protects.
+- id: cloud-aws.iam-mfa-remove
+  match:
+    command_any: [aws iam deactivate-mfa-device, aws iam delete-virtual-mfa-device]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Strips MFA from a user. An agent never needs to do this.
+- id: cloud-aws.iam-delete-account-password-policy
+  match:
+    command: aws iam delete-account-password-policy
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Removes the account-wide password complexity and rotation rules.
+- id: cloud-aws.organizations-leave-organization
+  match:
+    command: aws organizations leave-organization
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Takes the account out from under every SCP, organization trail and central security service at once.
+- id: cloud-aws.cloudtrail-disable
+  match:
+    command_any: [aws cloudtrail stop-logging, aws cloudtrail delete-trail]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Stops or deletes the audit trail, the first move of a cover-up.
+- id: cloud-aws.detection-service-disable
+  match:
+    command_any:
+    - aws guardduty delete-detector
+    - aws config stop-configuration-recorder
+    - aws config delete-configuration-recorder
+    - aws config delete-delivery-channel
+    - aws securityhub disable-security-hub
+    - aws macie2 disable-macie
+    - aws detective delete-graph
+    - aws accessanalyzer delete-analyzer
+    glob_forms: ["aws guardduty delete-detector *", "aws config stop-configuration-recorder *", "aws config delete-configuration-recorder *", "aws config delete-delivery-channel *", "aws securityhub disable-security-hub *", "aws macie2 disable-macie *", "aws detective delete-graph *", "aws accessanalyzer delete-analyzer *"]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Turns off a detection or compliance service (GuardDuty, Config, Security Hub, Macie, Detective, Access
+    Analyzer), usually discarding its findings.
+- id: cloud-aws.guardduty-disable-detector
+  match:
+    command: aws guardduty update-detector
+    args_any: [--no-enable]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Suspends threat detection. Other update-detector changes (feature toggles, publishing frequency) stay
+    open.
+- id: cloud-aws.cloudtrail-weaken
+  match:
+    command_any: [aws cloudtrail update-trail, aws cloudtrail put-event-selectors]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Can redirect logs, drop regions, turn off log-file validation or exclude events, blinding the trail
+    without stopping it. Also routine tuning, so ask.
+- id: cloud-aws.ec2-delete-flow-logs
+  match:
+    command: aws ec2 delete-flow-logs
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Removes network flow logging, the main record of exfiltration traffic, a known defense-evasion step.
+- id: cloud-aws.wafv2-delete-web-acl
+  match:
+    command: aws wafv2 delete-web-acl
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Removes an application firewall, a known defense-evasion step. Also part of normal stack teardown,
+    so ask.
+- id: cloud-aws.logs-delete-log-group
+  match:
+    command: aws logs delete-log-group
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Permanently deletes a CloudWatch log group and every event in it, destroying evidence.
+- id: cloud-aws.ssm-send-command
+  match:
+    command: aws ssm send-command
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Runs arbitrary commands as root or SYSTEM on one instance or a whole tagged fleet, often production.
+- id: cloud-aws.remote-shell
+  match:
+    command_any:
+    - aws ssm start-session
+    - aws ec2-instance-connect send-ssh-public-key
+    - aws ec2-instance-connect ssh
+    - aws ecs execute-command
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Opens a shell or tunnel into an instance or container, with its role and secrets, bypassing security
+    groups.
+- id: cloud-aws.lambda-deploy-code
+  match:
+    command_any:
+    - aws lambda create-function
+    - aws lambda update-function-code
+    - aws lambda update-function-configuration
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Deploys or swaps code, layers or role on a function, a known persistence and iam:PassRole escalation
+    path. Framework deploys (SAM, CDK) do not use these.
+- id: cloud-aws.s3api-acl-public
+  match:
+    command_any: [aws s3api put-bucket-acl, aws s3api put-object-acl]
+    args_regex: >-
+      (?i)--acl[ =]['"]?(public-read|public-read-write|authenticated-read)|AllUsers|AuthenticatedUsers
+    globs: ['*public-read*', '*Users*']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Makes a bucket or object readable or writable by anyone, through a canned ACL or a grant to AllUsers
+    or AuthenticatedUsers.
+- id: cloud-aws.s3-upload-public-acl
+  match:
+    command_any: [aws s3 cp, aws s3 sync]
+    args_regex: (?i)--acl[ =]['"]?(public-read|public-read-write|authenticated-read)
+    globs: ['*--acl*public-read*', '*--acl*authenticated-read*']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Uploads files as public objects, the high-level CLI route to the same exposure as put-object-acl.
+- id: cloud-aws.s3api-put-bucket-policy
+  match:
+    command: aws s3api put-bucket-policy
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Replaces a bucket's access policy. It is usually a file:// argument, so a public or cross-account
+    grant cannot be told apart by flag.
+- id: cloud-aws.s3api-delete-bucket-policy
+  match:
+    command: aws s3api delete-bucket-policy
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Drops the bucket's deny statements, such as TLS-only or VPC-only access.
+- id: cloud-aws.public-access-block-delete
+  match:
+    command_any:
+    - aws s3api delete-public-access-block
+    - aws s3control delete-public-access-block
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Removes the guard against public ACLs and policies, for one bucket or (s3control) the whole account.
+    Static hosting needs it, so ask.
+- id: cloud-aws.public-access-block-weaken
+  match:
+    command_any: [aws s3api put-public-access-block, aws s3control put-public-access-block]
+    args_regex: (?i)(Block|Restrict)[A-Za-z]*"?\s*[=:]\s*false
+    globs: ['*false*']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Turns off one or more public-access guards. Setting them to true is hardening and stays open.
+- id: cloud-aws.ec2-modify-snapshot-attribute-share
+  match:
+    command: aws ec2 modify-snapshot-attribute
+    args_regex: (?i)--create-volume-permission|createVolumePermission
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Shares a disk snapshot with another account or everyone, a whole-disk exfiltration path. Shorthand
+    and --attribute forms both match.
+- id: cloud-aws.ec2-modify-image-attribute-share
+  match:
+    command: aws ec2 modify-image-attribute
+    args_regex: (?i)--launch-permission|launchPermission
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Shares an AMI, and any secrets baked into it, with another account or makes it public.
+- id: cloud-aws.rds-snapshot-share
+  match:
+    command_any:
+    - aws rds modify-db-snapshot-attribute
+    - aws rds modify-db-cluster-snapshot-attribute
+    args_any: [--values-to-add]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Shares a database or Aurora snapshot with another account or everyone. Removing access (--values-to-remove)
+    stays open.
+- id: cloud-aws.lambda-function-url-no-auth
+  match:
+    command_any: [aws lambda create-function-url-config, aws lambda update-function-url-config]
+    args_regex: (?i)--auth-type[ =]['"]?NONE
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Gives a function a public, unauthenticated HTTPS endpoint.
+- id: cloud-aws.ec2-authorize-sg-ingress-world
+  match:
+    command: aws ec2 authorize-security-group-ingress
+    args_regex: 0\.0\.0\.0/0|::/0
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Opens a port to the whole internet.
+- id: cloud-aws.ec2-authorize-sg-ingress
+  match:
+    command: aws ec2 authorize-security-group-ingress
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    One known CIDR is routine, but it could be an attacker's address, so strict asks on any ingress change.
+- id: cloud-aws.ec2-imdsv1-reenable
+  match:
+    command: aws ec2 modify-instance-metadata-options
+    args_regex: (?i)--http-tokens[ =]['"]?optional
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Re-enables IMDSv1, which exposes the instance's role credentials to SSRF. Enforcing IMDSv2 (required)
+    stays open.
+- id: cloud-aws.s3-copy
+  match:
+    command_any: [aws s3 cp, aws s3 sync, aws s3 mv]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Copies to or from any bucket, including one an attacker owns. Daily work, so strict only. Public uploads
+    ask in every tier.
+- id: cloud-aws.s3-rm-recursive
+  match:
+    command: aws s3 rm
+    args_any: [--recursive]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Deletes every object under a prefix. Without versioning this cannot be undone. Single-object rm stays
+    open.
+- id: cloud-aws.s3-rb-force
+  match:
+    command: aws s3 rb
+    args_any: [--force]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Empties and deletes a bucket in one step. Without --force, rb fails on a non-empty bucket, so that
+    form stays open.
+- id: cloud-aws.s3-sync-delete
+  match:
+    command: aws s3 sync
+    args_any: [--delete]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Deletes destination objects missing from the source. A wrong source or swapped arguments wipes the
+    target.
+- id: cloud-aws.s3api-suspend-versioning
+  match:
+    command: aws s3api put-bucket-versioning
+    args_regex: (?i)Suspended
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Removes the undo for later deletes and overwrites, a known first step of cloud ransomware.
+- id: cloud-aws.ec2-terminate-instances
+  match:
+    command: aws ec2 terminate-instances
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Terminated instances cannot be recovered; instance-store data and delete-on-termination volumes are
+    lost.
+- id: cloud-aws.ec2-delete-volume-or-snapshot
+  match:
+    command_any: [aws ec2 delete-volume, aws ec2 delete-snapshot]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Permanently deletes an EBS volume or a backup snapshot. Mass snapshot deletion is a ransomware pattern.
+- id: cloud-aws.rds-delete-no-snapshot
+  match:
+    command_any: [aws rds delete-db-instance, aws rds delete-db-cluster]
+    args_any: [--skip-final-snapshot, --delete-automated-backups]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Deletes a database or cluster with no final snapshot or retained backups, so nothing remains to restore
+    from.
+- id: cloud-aws.dynamodb-delete-table
+  match:
+    command: aws dynamodb delete-table
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Deletes a table and all its items; without point-in-time recovery there is no way back. False positive
+    on DynamoDB Local.
+- id: cloud-aws.kms-schedule-key-deletion
+  match:
+    command: aws kms schedule-key-deletion
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    After the 7-30 day wait, everything encrypted under the key is unreadable for good. Crypto-shredding,
+    a ransomware technique.
+- id: cloud-aws.cloudformation-delete-stack
+  match:
+    command: aws cloudformation delete-stack
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Deletes every resource in a stack, often databases and buckets included. Same DeleteStack as cdk destroy.
+- id: cloud-aws.backup-delete-recovery-point
+  match:
+    command: aws backup delete-recovery-point
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes an AWS Backup recovery point, the last line of restore and a ransomware target.

@@ -1,0 +1,9 @@
+[project]
+name = "managed-settings"
+version = "1.0.0"
+description = "Org-deployable managed settings for AI coding agents, in three tiers"
+requires-python = ">=3.11"
+dependencies = ["pyyaml>=6.0"]
+
+[tool.uv]
+package = false

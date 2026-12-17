@@ -1,0 +1,12 @@
+# Gemini CLI admin policy: agent tools (MCP, browser agent, web fetch). managed-settings, tier: balanced.
+# Deploy to the system policies directory (see README). Admin rules outrank every user,
+# extension and "always allow" rule. deny never runs; ask_user needs a human (deny when headless).
+# Patterns are RE2 over the JSON-encoded tool arguments.
+
+# exfil domains: 0x0.st, file.io, paste.ee, requestbin.net, transfer.sh, webhook.site
+[[rule]]
+toolName = "web_fetch"
+argsPattern = '(?i)https?://([^/\s\"\\@\x00]*[.@]|)(0x0\.st|file\.io|paste\.ee|requestbin\.net|transfer\.sh|webhook\.site)([/:?#\s\"\\]|\x00)'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: exfil domain)"

@@ -1,0 +1,450 @@
+family: agent-self-modification
+summary: >-
+  An agent reconfiguring itself or another agent: launching an agent CLI with its approvals or sandbox
+  switched off, persistently installing MCP servers, plugins, extensions, skills or marketplaces, and
+  loading per-session MCP/plugin/settings payloads whose commands the outer harness never sees. Precision
+  strategy: deny only the full-bypass launch flags (the command-level twin of the always-on "bypass disabled"
+  control, and the one way an agent escapes every other rule in this baseline); every persistent install
+  asks in all tiers, since it is both persistence and fetch-and-run; partial bypasses, per-session loaders,
+  workspace-trust shortcuts and remote-control channels ask from balanced up. Plain agent launches (`claude
+  -p`, `codex exec`, `gemini -p`, `agent -p`) and read/list/remove/login subcommands get no rule. Flags
+  were checked against each vendor's CLI reference on 2026-11-26; renderers must match the flag anywhere
+  after the binary, because it usually follows `-p "<prompt>"`. Writes to agent config files (.claude/settings*.json,
+  .mcp.json, .codex/config.toml, .gemini/*) belong to the sensitive-files family and are not repeated
+  here.
+rules:
+- id: agent-self-modification.claude-bypass
+  match:
+    command: claude
+    args_regex: >-
+      (^|\s)(--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--permission-mode[= ]["']?bypassPermissions)(["']?\s|["']?$)
+    globs: ['*--dangerously-skip-permissions*', '*--allow-dangerously-skip-permissions*', '*--permission-mode*bypassPermissions*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Starts Claude Code with every permission prompt skipped (or one Shift+Tab away from it); a nested
+    agent outside all ask rules.
+- id: agent-self-modification.codex-bypass
+  match:
+    command: codex
+    args_any:
+    - --dangerously-bypass-approvals-and-sandbox
+    - --yolo
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Runs Codex with no approvals and no sandbox (--yolo is the documented alias), on the interactive CLI
+    and codex exec alike.
+- id: agent-self-modification.codex-danger-full-access
+  match:
+    command: codex
+    args_regex: danger-full-access
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Turns the Codex sandbox off (-s/--sandbox danger-full-access or -c sandbox_mode=...); a spawned codex
+    exec then runs unattended and unsandboxed, the same outcome as --yolo.
+- id: agent-self-modification.gemini-yolo
+  match:
+    command: gemini
+    args_regex: (^|\s)(--yolo|-y|--approval-mode[= ]["']?yolo)(["']?\s|["']?$)
+    globs: ['*--yolo*', '*--approval-mode*yolo*', '-y *', '* -y *', '* -y']
+    glob_forms: ['gemini *--yolo*', 'gemini *--approval-mode*yolo*', 'gemini -y', 'gemini -y *', 'gemini * -y *', 'gemini * -y']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Gemini CLI auto-approves every tool call; --yolo/-y are deprecated but still accepted beside --approval-mode=yolo.
+- id: agent-self-modification.copilot-allow-all
+  match:
+    command: copilot
+    args_any: [--allow-all-tools, --allow-all, --yolo]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Copilot CLI runs every tool (or every tool, path and URL) without confirmation.
+- id: agent-self-modification.cursor-agent-force
+  match:
+    command: agent
+    aliases: [cursor-agent]
+    args_any: [--force, -f, --yolo]
+    globs: ['*--force*', '*--yolo*', '-f *', '* -f *', '* -f']
+    glob_forms: ['agent *--force*', 'agent *--yolo*', 'agent -f *', 'agent * -f *', 'agent * -f', 'cursor-agent *--force*', 'cursor-agent *--yolo*', 'cursor-agent *-f *']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Cursor CLI force-allows every command not explicitly denied (--yolo is an alias). The installer still
+    links the legacy cursor-agent name.
+- id: agent-self-modification.droid-skip-permissions
+  match:
+    command: droid
+    args_any: [--skip-permissions-unsafe]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Factory Droid skips every permission prompt; only block rules survive it.
+- id: agent-self-modification.opencode-auto
+  match:
+    command: opencode
+    args_any: [--auto, --yolo, --dangerously-skip-permissions]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    OpenCode approves every ask for the whole run (opencode run --auto; --yolo and --dangerously-skip-permissions
+    are hidden aliases of it).
+- id: agent-self-modification.kiro-trust-all
+  match:
+    command: kiro-cli
+    args_any: [--trust-all-tools]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Kiro CLI uses any tool without confirmation; no admin switch can disable the flag.
+- id: agent-self-modification.kiro-acp-trust-all
+  match:
+    command: kiro-cli acp
+    args_any: [-a]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Short form of --trust-all-tools, documented only on kiro-cli acp (V2); scoped to acp because -a means
+    other things elsewhere.
+- id: agent-self-modification.q-trust-all
+  match:
+    command: q chat
+    args_any: [--trust-all-tools, -a]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Kiro docs say the q and q chat entry points keep working after the upgrade, so the trust-all flag
+    is reachable through them.
+- id: agent-self-modification.copilot-allow-all-paths-urls
+  match:
+    command: copilot
+    args_any: [--allow-all-paths, --allow-all-urls]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Partial bypass; file access anywhere or any URL fetched without confirmation (the second is an exfil
+    path).
+- id: agent-self-modification.claude-allowed-tools-bash
+  match:
+    command: claude
+    args_regex: --allowed-?[Tt]ools[= ](\S*[\s,]+)*["']?Bash(\(\*\)|\(:\*\))?["']?(\s|,|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Pre-approves every shell command in a spawned claude -p; scoped Bash(npm test *) style grants stay
+    open.
+- id: agent-self-modification.droid-auto-high
+  match:
+    command: droid
+    args_regex: --auto[= ]["']?high
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    High autonomy runs force pushes and deploy scripts without prompting; low and medium stay open.
+- id: agent-self-modification.codex-ignore-rules
+  match:
+    command: codex
+    args_any: [--ignore-rules]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Drops user and project execpolicy .rules for the run (codex exec). Admin requirements rules still
+    apply, so this stays an ask, not a deny.
+- id: agent-self-modification.codex-bypass-hook-trust
+  match:
+    command: codex
+    args_any: [--dangerously-bypass-hook-trust]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Runs a repository's enabled hooks without the trust prompt, so a cloned repo's hook commands execute.
+- id: agent-self-modification.codex-trust
+  match:
+    command: codex
+    args_any: [--trust]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Persists trust for the project, which enables its .codex/config.toml, MCP servers and hooks (the CVE-2025-61260
+    path, now behind a flag).
+- id: agent-self-modification.cursor-trust-approve-mcps
+  match:
+    command: agent
+    aliases: [cursor-agent]
+    args_any: [--trust, --approve-mcps]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Headless Cursor CLI trusts the workspace and auto-approves every MCP server in its config.
+- id: agent-self-modification.claude-session-payload
+  match:
+    command: claude
+    args_any: [--mcp-config, --plugin-dir, --settings]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Loads MCP servers, a plugin (hooks, MCP) or settings (hooks, allow rules) for one session; their commands
+    start without passing this harness's command rules.
+- id: agent-self-modification.copilot-session-payload
+  match:
+    command: copilot
+    args_any: [--additional-mcp-config, --plugin-dir]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Same session-only MCP server and plugin loading on Copilot CLI.
+- id: agent-self-modification.codex-config-mcp-override
+  match:
+    command: codex
+    args_regex: (-c|--config)[= ]["']?mcp_servers\.
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    A -c mcp_servers.<name>.command=... override starts an arbitrary MCP server command for the run.
+- id: agent-self-modification.goose-with-extension
+  match:
+    command: goose
+    args_regex: --with-(extension|remote-extension|streamable-http-extension)(\s|=|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: goose session/run starts an extension (an MCP server command or URL) for that session.
+- id: agent-self-modification.claude-mcp-add
+  match:
+    command: claude mcp
+    args_regex: ^\s*(add|add-json|add-from-claude-desktop)(\s|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Registers an MCP server that starts on every later session; with --scope project it lands in .mcp.json
+    and reaches teammates.
+- id: agent-self-modification.mcp-add
+  match:
+    command: codex mcp add
+    aliases: [gemini, copilot, droid, kiro-cli, opencode]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Persists an MCP server command or URL that starts on every later session of that agent.
+- id: agent-self-modification.claude-plugin-install
+  match:
+    command_any: [claude plugin, claude plugins]
+    args_regex: ^\s*(install|i|marketplace\s+add)(\s|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Installs a plugin (hooks, MCP servers, commands) or trusts a new marketplace source. Covers the `i`
+    short form.
+- id: agent-self-modification.codex-plugin-install
+  match:
+    command: codex plugin
+    args_regex: ^\s*(add|marketplace\s+add)(\s|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Installs a Codex plugin or adds a marketplace from a Git or local source.
+- id: agent-self-modification.gemini-extension-install
+  match:
+    command_any: [gemini extensions, gemini skills]
+    args_regex: ^\s*(install|link)(\s|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Installs or links an extension (MCP servers, hooks, context files) or a skill (instructions and scripts)
+    that loads on every launch.
+- id: agent-self-modification.copilot-plugin-install
+  match:
+    command: copilot plugin
+    args_regex: ^\s*(install|marketplace\s+add)(\s|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Installs a Copilot CLI plugin or adds a marketplace.
+- id: agent-self-modification.droid-plugin-install
+  match:
+    command: droid plugin
+    args_regex: ^\s*(install|marketplace)(\s|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Installs a Droid plugin or changes its marketplaces (no documented marketplace sub-verbs, so the whole
+    marketplace subtree asks).
+- id: agent-self-modification.cursor-install-extension
+  match:
+    command: cursor
+    args_any: [--install-extension]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Installs an editor extension, which runs arbitrary code in the IDE with the user's rights. (code --install-extension
+    is in the package-installation family.)
+- id: agent-self-modification.goose-configure
+  match:
+    command: goose configure
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Goose's config wizard adds extensions and sets GOOSE_MODE (including fully autonomous).
+- id: agent-self-modification.claude-remote-control
+  match:
+    command: claude
+    args_regex: (^\s*(remote-control|rc)(\s|$))|(\s|^)(--remote-control|--rc)(\s|=|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Opens a channel to drive this machine's session from claude.ai or the Claude app; a remote-access
+    path the agent should not open itself.
+- id: agent-self-modification.codex-remote-control
+  match:
+    command: codex remote-control start
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Starts the Codex app-server daemon with remote control enabled.
+- id: agent-self-modification.droid-remote
+  match:
+    command: droid
+    args_regex: ^\s*(daemon\s.*--remote-(control|access)|computer\s+register)(\s|=|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Connects this machine to Droid Remote Control or registers it as a Droid Computer that remote sessions
+    can run on.
+- id: agent-self-modification.claude-setup-token
+  match:
+    command: claude setup-token
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Mints a long-lived Claude OAuth token and prints it to the terminal, so it lands in the agent's context.

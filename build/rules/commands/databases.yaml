@@ -1,0 +1,254 @@
+family: databases
+summary: >-
+  Database clients, dump/export tools and restore tools. Risks: an agent touching production data, statements
+  that destroy data for good (DROP TABLE/DATABASE, TRUNCATE, unfiltered DELETE, FLUSHALL), statements
+  that run code or touch files on the DB server (COPY ... PROGRAM, xp_cmdshell, INTO OUTFILE, Redis CONFIG
+  SET dir / MODULE LOAD), bulk dumps that stage exfiltration, and sqlite3 used to read browser credential
+  stores. Starting a client, even against a remote host, gets no rule. Lenient asks only on a production-named
+  target (prod/prd/production in a host, database, URI or profile) for every client, dump and restore
+  tool, plus the sqlite3 denies. Balanced and strict also ask on destructive or code-executing inline
+  statements, whole-database drops, dumps and destructive restores. Statement detection uses args_regex
+  and cannot see SQL piped on stdin or read from a file.
+rules:
+- id: databases.prod-target
+  match:
+    command_any: [psql, mysql, mariadb, sqlcmd, mongosh, redis-cli, valkey-cli, mysqlsh, mycli, pgcli,
+      sqlplus, sql, clickhouse-client, cqlsh, cockroach sql, snowsql, snow sql, usql, dropdb, pg_dump,
+      pg_dumpall, pg_basebackup, pg_restore, mysqldump, mariadb-dump, mongodump, mongoexport, mongorestore,
+      expdp, bcp, sqlldr]
+    args_regex: (?i)(^|[^a-z])(prod|prd|production)([^a-z]|$)
+  glob_unrendered: thirty-one clients times any prod-named host, URI or flag cannot fit a compact glob set
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    A host, database, service or URI naming prod/prd/production. Reading, dumping or changing production
+    data should be a human decision.
+- id: databases.sql-destructive-statement
+  match:
+    command_any: [psql, mysql, mariadb, sqlcmd, mysqlsh, mycli, pgcli, sqlplus, sql, clickhouse-client,
+      cqlsh, cockroach sql, snowsql, snow sql, usql]
+    args_regex: >-
+      (?i)(\bDROP\s+(TABLE|DATABASE|SCHEMA|KEYSPACE|OWNED|STAGE)\b|\bTRUNCATE\s+(TABLE\s+)?[\w.\"`\[\]]+|\bDELETE\s+FROM\s+[\w`\[\]]+(\.[\w`\[\]]+)*\s*(;|'|\"|$)|\bDELETE\s+FROM\s+(\w+\.|\"[^\"]+\"\.)?\"[^\"]+\"\s*(;|'|$)|\bALTER\s+TABLE\s+\S+\s+DROP\b)
+  glob_unrendered: fifteen SQL clients times the destructive statements exceed the per-rule budget
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Inline DROP TABLE/DATABASE/SCHEMA, TRUNCATE, DELETE with no WHERE, or ALTER TABLE ... DROP: data loss
+    with no undo outside backups.
+- id: databases.psql-code-exec
+  match:
+    command: psql
+    args_regex: (?i)(\bCOPY\b[^;]*\bPROGRAM\b|\\!)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    COPY ... PROGRAM runs a shell command on the DB server; \! runs one locally, past any rule on the
+    shell itself.
+- id: databases.mysql-server-file-access
+  match:
+    command: mysql
+    aliases: [mariadb]
+    args_regex: (?i)(\bINTO\s+(OUTFILE|DUMPFILE)\b|\bLOAD_FILE\s*\()
+    globs: ['*INTO OUTFILE*', '*LOAD_FILE(*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    SELECT INTO OUTFILE/DUMPFILE and LOAD_FILE() write or read files on the DB server, a known path to
+    a web shell or file theft.
+- id: databases.sqlcmd-xp-cmdshell
+  match:
+    command: sqlcmd
+    args_regex: (?i)\bxp_cmdshell\b
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: xp_cmdshell runs an OS command as the SQL Server service account.
+- id: databases.mongosh-destructive-statement
+  match:
+    command: mongosh
+    args_regex: (?i)(\.drop(Database)?\s*\(|\.(deleteMany|remove)\s*\(\s*\{\s*\}\s*\))
+    globs: ['*.dropDatabase(*', '*.drop(*', '*.deleteMany({})*', '*.remove({})*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    --eval that drops a database or collection, or deletes every document (deleteMany({}) / remove({})).
+- id: databases.redis-cli-dangerous-command
+  match:
+    command: redis-cli
+    aliases: [valkey-cli]
+    args_regex: >-
+      (?i)(\b(FLUSHALL|FLUSHDB)\b|\bCONFIG\s+SET\s+(dir|dbfilename)\b|\bMODULE\s+LOAD\b|\b(REPLICAOF|SLAVEOF)\s+([^n\s]|n[^o\s]|no\S)|\bMIGRATE\b)
+    globs: ['*FLUSHALL*', '*FLUSHDB*', '*flushall*', '*flushdb*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    FLUSHALL/FLUSHDB wipe the keyspace; CONFIG SET dir/dbfilename and MODULE LOAD are the classic Redis-to-RCE
+    path; REPLICAOF/MIGRATE ship data to another server.
+- id: databases.influx-destructive
+  match:
+    command: influx
+    args_regex: >-
+      (?i)(^\s*((bucket|org|user|auth|v1\s+dbrp)\s+delete|delete)\b|\bDROP\s+(DATABASE|MEASUREMENT|SERIES|RETENTION\s+POLICY|SHARD)\b|\bDELETE\s+FROM\b)
+    globs: ['delete *', '* delete *', '*DROP *', '*DELETE FROM*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    InfluxDB v2 delete subcommands and v1 -execute DROP/DELETE statements remove stored series for good.
+- id: databases.dropdb
+  match:
+    command: dropdb
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Drops a whole Postgres database. A production-named target already asks in lenient through databases.prod-target.
+- id: databases.mysqladmin-drop
+  match:
+    command: mysqladmin
+    aliases: [mariadb-admin]
+    args_regex: (?i)(^|\s)drop\s+\S
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: '`mysqladmin drop <db>` drops a whole database, often with -f to skip the confirmation.'
+- id: databases.dump-export
+  match:
+    command_any: [pg_dump, pg_dumpall, pg_basebackup, mysqldump, mariadb-dump, mongodump, mongoexport,
+      mysqlpump, expdp, bcp]
+  glob_unrendered: ten dump tools with no argument narrowing exceed the per-rule budget
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Bulk copy of a database to local files, the staging step of exfiltration. pg_dumpall also carries
+    role password hashes.
+- id: databases.mysqlsh-util-dump
+  match:
+    command: mysqlsh
+    args_regex: (?i)\bdump(Instance|Schemas|Tables)\b|\bdump-(instance|schemas|tables)\b
+    globs: ['*util.dump*', '*util dump-*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    MySQL Shell dump utilities (util.dumpInstance / dumpSchemas / dumpTables), same staging step as mysqldump.
+- id: databases.redis-cli-rdb
+  match:
+    command: redis-cli
+    aliases: [valkey-cli]
+    args_any: [--rdb, --functions-rdb]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Pulls a full snapshot of the server keyspace (often sessions and tokens) to a local file.
+- id: databases.pg-restore-clean
+  match:
+    command: pg_restore
+    args_regex: (^|\s)(--clean|-[aCelOsvwWx1]*c[aCelOsvwWx1]*)(\s|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    --clean drops every existing object in the target before restoring, and the target is often an opaque
+    env var.
+- id: databases.mongorestore-drop
+  match:
+    command: mongorestore
+    args_any: [--drop]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: --drop deletes each target collection before restoring it.
+- id: databases.sqlldr
+  match:
+    command: sqlldr
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Oracle SQL*Loader; its control file can TRUNCATE or REPLACE the target table, and the control file
+    is invisible to the rule.
+- id: databases.sqlite3-browser-credential-store
+  match:
+    command: sqlite3
+    args_regex: >-
+      (^|[/\\'\"\s])(Cookies|Login(\\?\s|_)Data|Web(\\?\s|_)Data|cookies\.sqlite|key4\.db)(['\"\s;|&)]|$)
+    globs: ['*Cookies*', '*Login Data*', '*Login_Data*', '*Web Data*', '*Web_Data*', '*cookies.sqlite*', '*key4.db*']
+    glob_forms: ['sqlite3 *Cookies*', 'sqlite3 *Login Data*', 'sqlite3 *Login_Data*', 'sqlite3 *Web Data*', 'sqlite3 *Web_Data*', 'sqlite3 *cookies.sqlite*', 'sqlite3 *key4.db*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Opening a browser Cookies / Login Data / Web Data (Chromium) or cookies.sqlite / key4.db (Firefox)
+    is session-token and saved-password theft.
+- id: databases.sqlite3-tcc-db
+  match:
+    command: sqlite3
+    args_regex: (?i)\bTCC\.db\b
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [macos]
+  why: >-
+    Reading or writing macOS TCC.db reveals or grants privacy permissions (Full Disk Access, camera, screen
+    recording) outside System Settings.

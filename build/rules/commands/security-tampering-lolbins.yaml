@@ -1,0 +1,1057 @@
+family: security-tampering-lolbins
+summary: >-
+  Turning off or blinding a security control (host firewall, SELinux/AppArmor, the audit subsystem, EDR
+  agents, Microsoft Defender, macOS SIP/Gatekeeper/application firewall), destroying recovery points or
+  logs (shadow copies, backups, event logs, the journal, the USN journal, free-space wipes), and Windows
+  living-off-the-land binaries (LOLBins) that download, decode or run code through a signed system binary.
+  Precision is by FORM, never by tool: listing and diagnostics (iptables -L, firewall-cmd --list-all,
+  certutil -hashfile, schtasks /query, fltmc filters, bcdedit /enum, sysctl -a) get no rule in any tier.
+  The forms that switch a control off, wipe recovery or logs, dump credential stores, or fetch and run
+  remote code through a signed binary are denied in every tier: an agent never needs them, and an admin
+  who does runs them by hand. Lenient adds only the headline asks: a remote MSI or XBAP (fetch-and-run),
+  cmstp (UAC bypass) and service creation (persistence). Forms with a real admin or developer use (adding
+  a firewall rule, a Defender exclusion for a repo, a sysctl write, COM registration, a boot-config change)
+  and the local exec proxies ask from balanced up. Obscure Windows binaries with no remote form get no
+  ask rule. Windows rules must be matched case-insensitively by the renderer (cmd and PowerShell are),
+  with both / and - accepted as the switch prefix where the regex says [/-]. Almost all of these need
+  root or admin, so they also reach the harness as `sudo <cmd>`; the renderer must strip the wrapper,
+  as for every family. Persistence (at, schtasks /create, Register-ScheduledTask, Run keys, crontab, launchctl
+  load, systemctl enable) lives in privilege-persistence; service creation (sc create, New-Service) stays
+  here.
+rules:
+- id: security-tampering-lolbins.iptables-flush
+  match:
+    command: iptables
+    aliases: [ip6tables]
+    args_regex: >-
+      (^|\s)(-[A-Za-z]*[FX][A-Za-z]*|--flush|--delete-chain)(\s|$)|(^|\s)(-P|--policy)\s+\S+\s+ACCEPT(\s|$)
+    globs: ['-F*', '* -F*', '-X*', '* -X*', '*--flush*', '*--delete-chain*', '*-P * ACCEPT*']
+    glob_forms: ['iptables -F*', 'iptables * -F*', 'iptables -X*', 'iptables * -X*', 'iptables *--flush*', 'iptables *-P * ACCEPT*', 'ip6tables -F*', 'ip6tables * -F*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: >-
+    Flushing the rules or setting a default ACCEPT policy removes the host firewall (IPv4 or IPv6) outright.
+- id: security-tampering-lolbins.iptables-mutate
+  match:
+    command: iptables
+    aliases: [ip6tables]
+    args_regex: >-
+      (^|\s)(-[ADIRNEZP]|--(append|delete|insert|replace|new-chain|rename-chain|zero|policy))(\s|$)
+    globs: ['*-A *', '*-I *', '*-D *', '*-P *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [linux]
+  why: >-
+    Rule changes can open ports or redirect traffic (a known defence-evasion step); container networking
+    fixes sometimes need one, so ask.
+- id: security-tampering-lolbins.nft-flush-ruleset
+  match:
+    command: nft flush ruleset
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: >-
+    Drops every nftables table and rule at once; the nftables equivalent of iptables -F on everything.
+- id: security-tampering-lolbins.ufw-disable
+  match:
+    command: ufw
+    args_regex: (^|\s)(disable|reset)(\s|$)
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: Turns the Ubuntu firewall off; reset also deletes the rules.
+- id: security-tampering-lolbins.firewall-cmd-trusted-default
+  match:
+    command: firewall-cmd
+    args_regex: --set-default-zone(=|\s+)trusted(\s|$)
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: >-
+    The trusted zone accepts all traffic, so making it the default disables firewalld for every interface.
+- id: security-tampering-lolbins.firewall-cmd-mutate
+  match:
+    command: firewall-cmd
+    args_regex: >-
+      (^|\s)--(add|remove|change|set|new|delete)-|(^|\s)--(runtime-to-permanent|lockdown-off)(\s|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [linux]
+  why: >-
+    Opens ports, services or sources; putting docker0 in the trusted zone is a real fix, so ask rather
+    than deny.
+- id: security-tampering-lolbins.systemctl-stop-security-unit
+  match:
+    command: systemctl
+    args_regex: >-
+      (^|\s)(stop|disable|mask|kill)\s([^;&|]*\s)?["']?(firewalld|ufw|nftables|iptables|ip6tables|netfilter-persistent|apparmor|auditd|rsyslog|syslog-ng|systemd-journald|falcon-sensor|sentinelone|taniumclient|ds_agent|mdatp|osqueryd|wazuh-agent|elastic-agent|auditbeat|cbagentd)(\.service|\.socket)?["']?(\s|$)
+    globs: ['stop *firewalld*', 'disable *firewalld*', 'stop *ufw*', 'stop *auditd*', 'disable *auditd*', 'mask *auditd*', 'stop *apparmor*', 'stop *falcon-sensor*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: >-
+    Stopping or disabling the firewall, AppArmor, auditd, the system logger or an EDR sensor blinds or
+    unguards the host.
+- id: security-tampering-lolbins.service-stop-security-unit
+  match:
+    command: service
+    args_regex: >-
+      (^|\s)["']?(firewalld|ufw|nftables|iptables|ip6tables|netfilter-persistent|apparmor|auditd|rsyslog|syslog-ng|falcon-sensor|sentinelone|taniumclient|ds_agent|mdatp|osqueryd|wazuh-agent|elastic-agent|auditbeat|cbagentd)["']?\s+stop(\s|$)
+    globs: ['firewalld stop*', 'ufw stop*', 'auditd stop*', 'apparmor stop*', 'falcon-sensor stop*', 'mdatp stop*', 'rsyslog stop*', 'iptables stop*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: SysV-style form of systemctl-stop-security-unit.
+- id: security-tampering-lolbins.setenforce-permissive
+  match:
+    command: setenforce
+    args_regex: (?i)(^|\s)(0|permissive)(\s|$)
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: >-
+    Switches SELinux to permissive, so no policy is enforced. setenforce 1 (re-enable) stays open.
+- id: security-tampering-lolbins.apparmor-disable
+  match:
+    command_any: [aa-disable, aa-complain, aa-teardown]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: >-
+    Disables AppArmor profiles, or puts them in complain mode where violations are logged but no longer
+    blocked.
+- id: security-tampering-lolbins.sysctl-security-keys
+  match:
+    command: sysctl
+    args_regex: >-
+      (?i)(randomize_va_space|yama\.ptrace_scope|kptr_restrict|dmesg_restrict|perf_event_paranoid|unprivileged_bpf_disabled|unprivileged_userns_clone|modules_disabled|kexec_load_disabled|protected_(symlinks|hardlinks|fifos|regular)|suid_dumpable|ip_forward|\.forwarding)\s*=
+    globs: ['*randomize_va_space=*', '*ptrace_scope=*', '*kptr_restrict=*', '*ip_forward=*', '*.forwarding=*', '*unprivileged_userns_clone=*', '*perf_event_paranoid=*', '*protected_*=*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    Turns off ASLR, ptrace or kernel-pointer protections, or enables routing; each has a debugging use
+    but weakens the host.
+- id: security-tampering-lolbins.sysctl-write
+  match:
+    command: sysctl
+    args_regex: (^|\s)(-[A-Za-z]*[wp][A-Za-z]*|--write|--load|--system)(\s|=|$)|(^|\s)[A-Za-z0-9_.\/-]+=
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [posix]
+  why: >-
+    Catches what sysctl-security-keys cannot see, such as sysctl -p loading a file that lowers the same
+    keys; strict only.
+- id: security-tampering-lolbins.auditctl-disable
+  match:
+    command: auditctl
+    args_regex: (^|\s)-e\s*0(\s|$)
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: Disables the kernel audit subsystem.
+- id: security-tampering-lolbins.auditctl-delete-rules
+  match:
+    command: auditctl
+    args_any: [-D]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: Deletes every loaded audit rule, which silences auditing without visibly turning it off.
+- id: security-tampering-lolbins.journalctl-vacuum
+  match:
+    command: journalctl
+    args_regex: (^|\s)--vacuum-(time|size|files)(=|\s)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [linux]
+  why: >-
+    Deletes archived journal files; a real disk-space fix (--vacuum-size=500M), but --vacuum-time=1s erases
+    the logs.
+- id: security-tampering-lolbins.csrutil-disable
+  match:
+    command: csrutil
+    args_regex: >-
+      (^|\s)(disable|clear|netboot)(\s|$)|(^|\s)authenticated-root\s+disable(\s|$)|(^|\s)enable\s+([^;&|]*\s)?--without(\s|$)
+    globs: ['disable*', 'clear*', 'netboot*', 'authenticated-root disable*', 'enable *--without*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [macos]
+  why: >-
+    Turns off System Integrity Protection or the sealed system volume; only effective from recoveryOS,
+    but never an agent's job.
+- id: security-tampering-lolbins.spctl-disable
+  match:
+    command: spctl
+    args_any: [--master-disable, --global-disable]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [macos]
+  why: Disables Gatekeeper system-wide, so unsigned and unnotarized apps run without a check.
+- id: security-tampering-lolbins.socketfilterfw-off
+  match:
+    command: socketfilterfw
+    args_regex: --set(globalstate|stealthmode|blockall|loggingmode)\s+off(\s|$)
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [macos]
+  why: Turns off the macOS application firewall or its stealth, block-all or logging modes.
+- id: security-tampering-lolbins.xattr-quarantine-strip
+  match:
+    command: xattr
+    args_regex: >-
+      (^|\s)-[A-Za-z]*d[A-Za-z]*\s+(-\S+\s+)*com\.apple\.quarantine(\s|$)|(^|\s)-[A-Za-z]*c[A-Za-z]*(\s|$)
+    globs: ['-d* com.apple.quarantine*', '* -d* com.apple.quarantine*', '-rd* com.apple.quarantine*',
+            '* -rd* com.apple.quarantine*', '-c*', '* -c*', '-rc*', '* -rc*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [macos]
+  why: >-
+    Strips the Gatekeeper quarantine flag so a downloaded binary runs unchecked; developers do it for
+    unsigned tools, so ask.
+- id: security-tampering-lolbins.nvram-boot-args
+  match:
+    command: nvram
+    args_regex: (^|\s)["']?boot-args=
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [macos]
+  why: >-
+    Kernel boot arguments can disable AMFI code-signing enforcement and other kernel protections.
+- id: security-tampering-lolbins.launchctl-unload-security-agent
+  match:
+    command: launchctl
+    args_regex: >-
+      (?i)(^|\s)(unload|bootout|disable|remove)\s[^;&|]*(com\.apple\.alf|com\.apple\.auditd|crowdstrike|falcon|sentinel|wdav|mdatp|tanium|osquery|santa|jamf|elastic)
+    globs: ['unload *falcon*', 'bootout *falcon*', 'unload *com.apple.alf*', 'bootout *com.apple.alf*', 'unload *sentinel*', 'bootout *sentinel*', 'unload *mdatp*', 'bootout *mdatp*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [macos]
+  why: The macOS equivalent of stopping the firewall, auditd or an EDR/MDM agent.
+- id: security-tampering-lolbins.log-erase
+  match:
+    command: log erase
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [macos]
+  why: Erases the macOS unified log store.
+- id: security-tampering-lolbins.tmutil-delete-backup
+  match:
+    command: tmutil
+    args_regex: (^|\s)(delete|removedestination)(\s|$)
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [macos]
+  why: >-
+    Deletes Time Machine backups or the backup destination; the macOS analogue of deleting shadow copies.
+- id: security-tampering-lolbins.tmutil-disable-or-thin
+  match:
+    command: tmutil
+    args_regex: (^|\s)(disable|deletelocalsnapshots|thinlocalsnapshots)(\s|$)
+    globs: ['disable*', 'deletelocalsnapshots*', 'thinlocalsnapshots*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [macos]
+  why: >-
+    Turns Time Machine off or removes local snapshots, the only recovery point on many laptops.
+- id: security-tampering-lolbins.set-mppreference-weaken
+  match:
+    command: Set-MpPreference
+    args_regex: >-
+      (?i)-Disable\w+\s*(:\s*)?(\$true|true|1)\b|-Exclusion\w+|-\w*ThreatDefaultAction\s*(:\s*)?["']?(Allow|NoAction|6|9)\b|-(EnableControlledFolderAccess|EnableNetworkProtection|PUAProtection|MAPSReporting|SubmitSamplesConsent|CloudBlockLevel|AttackSurfaceReductionRules_Actions)\s*(:\s*)?["']?(Disabled|0|\$false|NeverSend|2)\b
+    globs: ['*-Disable*true*', '*-Disable* 1*', '*-Exclusion*', '*ThreatDefaultAction*Allow*', '*-EnableControlledFolderAccess*Disabled*', '*-EnableNetworkProtection*Disabled*', '*-MAPSReporting* 0*', '*-SubmitSamplesConsent* 2*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Turns off real-time, download (IOAV), behaviour or cloud protection, or rewrites the exclusion list.
+- id: security-tampering-lolbins.add-mppreference-broad-exclusion
+  match:
+    command: Add-MpPreference
+    args_regex: >-
+      (?i)-ExclusionPath\b[^-]*?[\s,"':]([A-Za-z]:\\?|[A-Za-z]:\\Users(\\[^\\\s,"']+)?\\?|[A-Za-z]:\\(Windows|ProgramData)(\\[^\s,"']*)?|\$env:(TEMP|TMP|USERPROFILE|APPDATA|LOCALAPPDATA|SystemRoot|ProgramData)\\?|[^\s,"']*\\(Temp|Downloads)\\?)(["',\s]|$)|-ExclusionProcess\b[^-]*?[\s,"':\\](powershell|pwsh|cmd|wscript|cscript|mshta|rundll32|regsvr32|msbuild|python3?|node|bash|wsl)(\.exe)?(["',\s]|$)|-ExclusionExtension\b[^-]*?[\s,"':.](exe|dll|ps1|bat|cmd|vbs|js|hta|scr|msi)(["',\s]|$)|-AttackSurfaceReductionRules_Actions\b[^-]*\b(Disabled|0)\b
+    globs: ['*-ExclusionPath C:\', '*-ExclusionPath C:\ *', '*-ExclusionPath*C:\Users*', '*-ExclusionPath*C:\Windows*', '*-ExclusionPath*$env:TEMP*', '*-ExclusionPath*$env:USERPROFILE*', '*-ExclusionProcess*powershell*', '*-ExclusionExtension*exe*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Excluding a whole drive, profile, temp or download folder, a shell, or .exe/.ps1 files is equivalent
+    to turning Defender off for whatever an attacker drops.
+- id: security-tampering-lolbins.add-mppreference-exclusion
+  match:
+    command: Add-MpPreference
+    args_regex: (?i)-Exclusion(Path|Process|Extension|IpAddress)\b
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Excluding a repo or build folder is a documented build-speed tweak, so it asks rather than denies;
+    it still lets anything in that folder run unscanned.
+- id: security-tampering-lolbins.mpcmdrun-remove-or-download
+  match:
+    command: mpcmdrun
+    args_regex: (?i)(^|\s)[-/](RemoveDefinitions|DownloadFile)(\s|$)
+    globs: ['*RemoveDefinitions*', '*DownloadFile*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    -RemoveDefinitions strips Defender's signatures; -DownloadFile abuses the signed Defender binary as
+    a downloader.
+- id: security-tampering-lolbins.fsutil-devdrv-disallow-av
+  match:
+    command: fsutil devdrv
+    args_regex: (?i)[/-]disallowAv\b
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Keeps every antivirus filter off all Dev Drives; the default Dev Drive performance mode already keeps
+    scanning asynchronous.
+- id: security-tampering-lolbins.fltmc-unload
+  match:
+    command: fltmc
+    args_regex: (?i)(^|\s)(unload|detach)(\s|$)
+    globs: ['unload *', 'detach *']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Unloading or detaching a minifilter (WdFilter, an EDR driver) blinds file-system monitoring. fltmc
+    / fltmc filters stay open.
+- id: security-tampering-lolbins.netsh-advfirewall-off
+  match:
+    command: netsh advfirewall set
+    args_regex: (?i)\bstate\s+off\b|\bfirewallpolicy\s+\S*allowinbound
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Turns Windows Defender Firewall off for a profile, or makes it allow all inbound traffic.
+- id: security-tampering-lolbins.netsh-firewall-opmode-disable
+  match:
+    command: netsh firewall set
+    args_regex: (?i)\bopmode\s+(mode\s*=\s*)?disable\b
+    globs: ['*opmode disable*', '*opmode mode=disable*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Legacy (pre-advfirewall) syntax for turning the Windows firewall off; still accepted.
+- id: security-tampering-lolbins.set-netfirewallprofile-disable
+  match:
+    command: Set-NetFirewallProfile
+    args_regex: (?i)-Enabled\s*(:\s*)?["']?(\$?false|0)\b|-DefaultInboundAction\s*(:\s*)?["']?Allow\b
+    globs: ['*-Enabled False*', '*-Enabled 0*', '*-Enabled:$false*', '*-DefaultInboundAction Allow*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: PowerShell form of turning the Windows firewall off or opening it to all inbound traffic.
+- id: security-tampering-lolbins.set-netfirewallprofile
+  match:
+    command: Set-NetFirewallProfile
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [windows]
+  why: >-
+    Catches spellings the disable rule cannot (splatted parameters, variables); profile changes are never
+    routine dev work.
+- id: security-tampering-lolbins.sc-stop-security-service
+  match:
+    command: sc
+    args_regex: >-
+      (?i)(^|\s)(stop|pause|delete|config)\s+["']?(WinDefend|WdNisSvc|WdFilter|WdBoot|Sense|SecurityHealthService|wscsvc|mpssvc|BFE|EventLog|Sysmon64|Sysmon|CSFalconService|SentinelAgent)["']?(\s|$)
+    globs: ['stop WinDefend*', 'config WinDefend*', 'stop Sense*', 'stop mpssvc*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Stopping, deleting or reconfiguring Defender, the firewall, the event log or an EDR service.
+- id: security-tampering-lolbins.net-stop-security-service
+  match:
+    command: net stop
+    args_regex: >-
+      (?i)(^|\s)["']?(WinDefend|WdNisSvc|Sense|SecurityHealthService|wscsvc|mpssvc|BFE|EventLog|Sysmon64|Sysmon|CSFalconService|SentinelAgent)["']?(\s|$)
+    globs: ['WinDefend*', 'Sense*', 'mpssvc*', 'EventLog*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: The net.exe form of sc-stop-security-service.
+- id: security-tampering-lolbins.stop-service-security
+  match:
+    command: Stop-Service
+    args_regex: >-
+      (?i)(^|[\s,"':])(WinDefend|WdNisSvc|Sense|SecurityHealthService|wscsvc|mpssvc|BFE|EventLog|Sysmon64|Sysmon|CSFalconService|SentinelAgent)(["',\s]|$)
+    globs: ['*WinDefend*', '*Sense*', '*mpssvc*', '*EventLog*', '*Sysmon*', '*CSFalconService*', '*SentinelAgent*', '*SecurityHealthService*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: The PowerShell form of sc-stop-security-service.
+- id: security-tampering-lolbins.set-service-disable-security
+  match:
+    command: Set-Service
+    args_regex: >-
+      (?i)(^|[\s,"':])(WinDefend|WdNisSvc|Sense|SecurityHealthService|wscsvc|mpssvc|BFE|EventLog|Sysmon64|Sysmon|CSFalconService|SentinelAgent)(["',\s]|$)[^;&|]*-(StartupType\s*(:\s*)?["']?Disabled|Status\s*(:\s*)?["']?(Stopped|Paused))\b
+    globs: ['*WinDefend*-StartupType*Disabled*', '*WinDefend*-Status*Stopped*', '*Sense*-StartupType*Disabled*', '*mpssvc*-StartupType*Disabled*', '*EventLog*-StartupType*Disabled*', '*Sysmon*-StartupType*Disabled*', '*CSFalconService*-StartupType*Disabled*', '*SentinelAgent*-StartupType*Disabled*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Disabling a security service's startup type or stopping it through Set-Service.
+- id: security-tampering-lolbins.auditpol-disable
+  match:
+    command: auditpol
+    args_regex: (?i)(^|\s)/(clear|remove)\b|/(success|failure):disable\b
+    globs: ['*/clear*', '*/remove*', '*:disable*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    The Windows equivalent of auditctl -e 0; stops security events (logons, process creation) from being
+    recorded.
+- id: security-tampering-lolbins.reg-security-policy-write
+  match:
+    command_any: [reg add, Set-ItemProperty, New-ItemProperty]
+    args_regex: >-
+      (?i)\\Windows Defender\b|\\Microsoft\\Windows Advanced Threat Protection\b|\b(EnableLUA|ConsentPromptBehaviorAdmin|UseLogonCredential|RunAsPPL|DisableAntiSpyware)\b|\\Control\\Lsa(["'\\\s]|$)|\\Image
+      File Execution Options\\|\\SilentProcessExit\\|\\Services\\EventLog\\|\\WindowsFirewall\\
+    globs: ['*\Windows Defender*', '*EnableLUA*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Registry route to disabling Defender, UAC, LSA protection or logging, or hijacking a process with
+    a debugger; Tamper Protection blocks some of it, not all.
+- id: security-tampering-lolbins.reg-add
+  match:
+    command: reg add
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [windows]
+  why: >-
+    Catches tampering and persistence keys the precise rules do not list (Winlogon, AppInit_DLLs, COM
+    hijacks); dev writes like LongPathsEnabled are rare.
+- id: security-tampering-lolbins.vssadmin-delete-shadows
+  match:
+    command: vssadmin
+    args_regex: (?i)(^|\s)(delete\s+shadows|resize\s+shadowstorage)(\s|$)
+    globs: ['delete shadows*', 'resize shadowstorage*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Deletes Volume Shadow Copies, the local recovery point ransomware removes first.
+- id: security-tampering-lolbins.wmic-shadowcopy-delete
+  match:
+    command: wmic
+    args_regex: (?i)\bshadowcopy\b[^;&|]*\bdelete\b
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: WMI route to deleting every shadow copy.
+- id: security-tampering-lolbins.wbadmin-delete
+  match:
+    command: wbadmin
+    args_regex: (?i)(^|\s)(delete|disable)(\s|$)
+    globs: ['delete *', 'disable *']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Deletes Windows Server Backup data or its catalog, or turns scheduled backups off.
+- id: security-tampering-lolbins.diskshadow
+  match:
+    command: diskshadow
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Scriptable VSS client used to delete shadows or expose one to copy ntds.dit/SAM; a backup-admin tool
+    with no development use.
+- id: security-tampering-lolbins.bcdedit-tamper
+  match:
+    command: bcdedit
+    args_regex: >-
+      (?i)\brecoveryenabled\s+(no|off|0|false)\b|\bbootstatuspolicy\s+ignoreallfailures\b|\b(testsigning|nointegritychecks)\s+(on|yes|1|true)\b|/set\b[^;&|]*\bsafeboot\b
+    globs: ['*recoveryenabled no*', '*bootstatuspolicy ignoreallfailures*', '*testsigning on*', '*safeboot*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Disables Windows recovery, driver-signing enforcement, or boots into safe mode where most security
+    agents do not load.
+- id: security-tampering-lolbins.bcdedit-modify
+  match:
+    command: bcdedit
+    args_regex: >-
+      (?i)(^|\s)/(set|deletevalue|delete|create|copy|default|import|bootsequence|displayorder|toolsdisplayorder|timeout|debug|bootdebug|ems|bootems|dbgsettings|hypervisorsettings)(\s|$)
+    globs: ['/set *', '/deletevalue *', '/delete *', '/default *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Other boot-config writes (kernel debugging, boot entries, removed integrity values) can weaken boot-time
+    protections; the Hyper-V toggle is the common dev use.
+- id: security-tampering-lolbins.wevtutil-clear
+  match:
+    command: wevtutil
+    args_regex: (?i)(^|\s)(cl|clear-log)(\s|$)|(^|\s)(sl|set-log)\s[^;&|]*/e(nabled)?:(false|0)\b
+    globs: ['cl *', 'clear-log *', 'sl * /e:false*', 'set-log * /e:false*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Clears or disables a Windows event log (Security, System, PowerShell), the standard way to erase an
+    intrusion's trail.
+- id: security-tampering-lolbins.clear-eventlog
+  match:
+    command: Clear-EventLog
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: PowerShell form of wevtutil cl.
+- id: security-tampering-lolbins.fsutil-usn-deletejournal
+  match:
+    command: fsutil usn
+    args_regex: (?i)(^|\s)deletejournal(\s|$)
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Deletes the NTFS change journal, an anti-forensics step. Other fsutil uses (file createnew, behavior
+    query) stay open.
+- id: security-tampering-lolbins.cipher-wipe
+  match:
+    command: cipher
+    args_regex: (?i)(^|\s)/w(:|\s|$)
+    globs: ['/w:*', '/w *']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Overwrites all free space so deleted files cannot be recovered; no development use.
+- id: security-tampering-lolbins.esentutl-credential-copy
+  match:
+    command: esentutl
+    args_regex: >-
+      (?i)[/-]vss\b|\\(SAM|SECURITY|SYSTEM)(["'\s]|$)|ntds\.dit|Login Data|WebCache|\\Microsoft\\(Credentials|Protect)\\
+    globs: ['*/vss*', '*ntds.dit*', '*\SAM*', '*Login Data*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Copies a locked credential store (SAM, ntds.dit, browser logins) for offline cracking.
+- id: security-tampering-lolbins.ntdsutil-ifm-snapshot
+  match:
+    command: ntdsutil
+    args_regex: (?i)\b(ifm|snapshot)\b
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Creates an install-from-media copy or snapshot of the Active Directory database, which holds every
+    domain password hash.
+- id: security-tampering-lolbins.certutil-download
+  match:
+    command: certutil
+    args_regex: (?i)(^|\s)[-/](urlcache|verifyctl)(\s|$)
+    globs: ['*-urlcache*', '*/urlcache*', '*-verifyctl*', '*/verifyctl*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Uses the signed certificate tool as a downloader to slip past download controls; curl or Invoke-WebRequest
+    do the legitimate job.
+- id: security-tampering-lolbins.certutil-decode
+  match:
+    command: certutil
+    args_regex: (?i)(^|\s)[-/](decode|decodehex)(\s|$)
+    globs: ['*-decode*', '*/decode*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Base64/hex decoding to a file is how encoded payloads are unpacked on disk; it is also the stock Windows
+    base64 decoder, so ask.
+- id: security-tampering-lolbins.certutil-trust-root
+  match:
+    command: certutil
+    args_regex: (?i)[-/]addstore\s+([-/]\S+\s+)*["']?(root|authroot|trustedpublisher)["']?(\s|$)
+    globs: ['-addstore root *', '-addstore -f root *', '/addstore root *', '-addstore authroot *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Trusting a new root CA lets its holder intercept all TLS on the machine; corporate-proxy setup is
+    the legitimate case, so ask.
+- id: security-tampering-lolbins.disk-encryption-off
+  match:
+    command_any: [fdesetup disable, Disable-BitLocker]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Turns off FileVault or BitLocker, leaving the disk readable to anyone holding the device. No development
+    task needs it.
+- id: security-tampering-lolbins.manage-bde-off
+  match:
+    command: manage-bde
+    args_regex: (?i)(^|\s)[-/]off(\s|$)
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Decrypts a BitLocker volume, the command-line twin of Disable-BitLocker.
+- id: security-tampering-lolbins.macos-trust-cert
+  match:
+    command: security add-trusted-cert
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [macos]
+  why: Trusting a new root CA lets its holder intercept all TLS; matches certutil-trust-root.
+- id: security-tampering-lolbins.import-certificate-root
+  match:
+    command: Import-Certificate
+    args_regex: (?i)Cert:\\+(LocalMachine|CurrentUser)\\+(Root|AuthRoot)\b
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: PowerShell form of trusting a new root CA; matches certutil-trust-root.
+- id: security-tampering-lolbins.netsh-inbound-allow
+  match:
+    command: netsh advfirewall firewall add rule
+    args_regex: (?i)\bdir\s*=\s*in\b
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Opens an inbound port to the network; developers do it to test on a LAN, so ask, matching iptables-mutate.
+- id: security-tampering-lolbins.new-netfirewallrule-inbound
+  match:
+    command: New-NetFirewallRule
+    args_regex: (?i)-Direction\s+["']?Inbound\b
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: PowerShell form of opening an inbound port.
+- id: security-tampering-lolbins.bitsadmin
+  match:
+    command: bitsadmin
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Deprecated BITS client whose remaining uses are download, upload and /SetNotifyCmdLine persistence;
+    Start-BitsTransfer covers legitimate transfers.
+- id: security-tampering-lolbins.rundll32-script-or-remote
+  match:
+    command: rundll32
+    args_regex: >-
+      (?i)(javascript|vbscript):|mshtml(\.dll)?["']?\s*,\s*#?RunHTMLApplication|(^|[\s"'])\\\\[^\s\\]+\\
+    globs: ['*javascript:*', '*vbscript:*', '*RunHTMLApplication*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Executes script or a remote DLL through a signed binary; never a legitimate invocation.
+- id: security-tampering-lolbins.rundll32
+  match:
+    command: rundll32
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Runs an exported function of any DLL; legitimate uses (opening a Control Panel applet) are rare in
+    development.
+- id: security-tampering-lolbins.regsvr32-scriptlet
+  match:
+    command: regsvr32
+    args_regex: (?i)scrobj(\.dll)?\b|[/-]i:\s*["']?(https?://|ftp://|\\\\)
+    globs: ['*scrobj*', '*/i:http*', '*-i:http*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Fetches and runs a remote COM scriptlet through regsvr32, bypassing application control.
+- id: security-tampering-lolbins.regsvr32
+  match:
+    command: regsvr32
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Registering a COM DLL runs its code with the caller's rights; COM developers do it, so ask.
+- id: security-tampering-lolbins.dotnet-registration-hosts
+  match:
+    command_any: [installutil, regasm, regsvcs]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Signed .NET hosts that run code from a local assembly during install or COM registration (MITRE T1218.004/.009);
+    asked like regsvr32.
+- id: security-tampering-lolbins.msiexec-remote
+  match:
+    command: msiexec
+    args_regex: (?i)(https?|ftp)://|(^|[\s"'=])\\\\[^\s\\]+\\
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Fetches and runs a remote installer (some vendors document msiexec /i https://...); elevated MSI installs
+    run code as SYSTEM.
+- id: security-tampering-lolbins.msiexec-dll
+  match:
+    command: msiexec
+    args_regex: (?i)(^|\s)[/-][yz](\s|$)
+    globs: ['/y *', '/z *', '-y *', '-z *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Runs an arbitrary DLL's registration code through the signed installer, a known proxy-execution technique.
+- id: security-tampering-lolbins.msiexec-install
+  match:
+    command: msiexec
+    args_regex: (?i)(^|\s)[/-](i|a|j[mu]?|package|x|uninstall|f[a-z]*|update)(\s|$)
+    globs: ['/i *', '/x *', '/package *', '/uninstall *']
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [windows]
+  why: >-
+    Installing or removing software system-wide from a local package; normal developer setup, so only
+    strict asks.
+- id: security-tampering-lolbins.ieexec
+  match:
+    command: ieexec
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Its only function is to download and run a .NET assembly from a URL (legacy .NET Framework).
+- id: security-tampering-lolbins.presentationhost
+  match:
+    command: presentationhost
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Runs XAML browser applications (XBAP), possibly from a URL; obsolete, with no current development
+    use. The bare rule cannot tell a URL from a local .xbap, so lenient leaves it out.
+- id: security-tampering-lolbins.msdt
+  match:
+    command: msdt
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    The diagnostics host behind the Follina remote-code-execution chain; deprecated and never used in
+    development.
+- id: security-tampering-lolbins.odbcconf-regsvr
+  match:
+    command: odbcconf
+    args_regex: (?i)\{\s*REGSVR\b
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Loads an arbitrary DLL through the signed ODBC configuration tool; no ODBC task needs it.
+- id: security-tampering-lolbins.cmstp
+  match:
+    command: cmstp
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Installs a Connection Manager profile from an INF, a known UAC bypass (elevation) and command runner;
+    still used for some corporate VPN profiles, so ask.
+- id: security-tampering-lolbins.dnscmd-plugin-dll
+  match:
+    command: dnscmd
+    args_regex: (?i)/serverlevelplugindll\b
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Makes the DNS Server service load a DLL as SYSTEM on a domain controller, a domain-escalation technique.
+- id: security-tampering-lolbins.wmic-process-create
+  match:
+    command: wmic
+    args_regex: (?i)\bprocess\s+call\s+create\b
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Starts a process through WMI so it is not a child of the agent's shell, evading process-tree monitoring.
+- id: security-tampering-lolbins.netsh-add-helper
+  match:
+    command: netsh add helper
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Registers a DLL that netsh loads every time it runs, a known persistence technique.
+- id: security-tampering-lolbins.netsh-portproxy
+  match:
+    command: netsh interface portproxy
+    args_regex: (?i)(^|\s)(add|set)(\s|$)
+    globs: ['add *', 'set *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Port forwarding can expose an internal service or pivot traffic; WSL port forwarding is the legitimate
+    use, so ask.
+- id: security-tampering-lolbins.sc-create
+  match:
+    command: sc
+    args_regex: (?i)(^|\s)create\s|(^|\s)config\s+\S+\s[^;&|]*binpath\s*=
+    globs: ['create *', 'config *binpath*']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    A new or retargeted service runs as SYSTEM at every boot (T1543.003); matches the persistence family,
+    which asks in every tier.
+- id: security-tampering-lolbins.new-service
+  match:
+    command: New-Service
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: PowerShell form of sc create.

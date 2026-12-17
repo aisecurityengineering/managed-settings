@@ -1,0 +1,976 @@
+family: cloud-gcp-azure-other
+summary: >-
+  Non-AWS, non-Kubernetes cloud CLIs (gcloud, gsutil, bq, az, doctl, oci, aliyun, ossutil, ibmcloud, wrangler,
+  heroku). Deny covers secret-value reads, long-lived credential creation and security tampering, matching
+  cloud-aws. Lenient keeps the deny set plus the headline asks: IAM grants, making data or ports public,
+  and remote code execution or persistence on cloud hosts. Balanced and strict add short-lived token prints,
+  config dumps, deploys, remote shells and irreversible deletes; strict adds uploads to buckets. Every
+  ask targets the dangerous form only (allUsers members, world CIDRs, --public-access, recursive deletes,
+  an upload whose destination is a bucket); read-only describe/list/get calls get no rule. Secondary clouds
+  (IBM Cloud, Oracle, DigitalOcean, Alibaba, Heroku, Wrangler) keep only their secret reads, credential
+  minting and irreversible deletes. Renderer notes: (1) `command` prefixes end on a token boundary, so
+  `heroku config` does not match `heroku config:set`. (2) `gcloud alpha X` and `gcloud beta X` must be
+  treated as `gcloud X`. (3) gsutil and bq take global flags before the subcommand (`gsutil -m rm`), so
+  the gsutil rules match on `gsutil` plus an args_regex. (4) args_regex is RE2 applied to the rest of
+  the command line after the prefix, which may start with whitespace. (5) aliyun API names should match
+  case-insensitively.
+rules:
+- id: cloud-gcp-azure-other.gcloud-secrets-versions-access
+  match:
+    command: gcloud secrets versions access
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Prints a Secret Manager secret in plaintext.
+- id: cloud-gcp-azure-other.gcloud-kms-decrypt
+  match:
+    command: gcloud kms decrypt
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Decrypts KMS-encrypted secrets to plaintext. Same as aws kms decrypt.
+- id: cloud-gcp-azure-other.az-keyvault-secret-read
+  match:
+    command: az keyvault secret
+    args_regex: ^\s*(show|download)(\s|$)
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Prints or downloads a Key Vault secret value, including a certificate's private key.
+- id: cloud-gcp-azure-other.az-storage-account-keys-list
+  match:
+    command: az storage account keys list
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Prints the shared keys that grant full access to every container in the account.
+- id: cloud-gcp-azure-other.az-service-keys-read
+  match:
+    command: az
+    args_regex: >-
+      ^\s*(storage\s+account\s+show-connection-string|cosmosdb\s+keys\s+list|acr\s+credential\s+show|redis\s+list-keys|(servicebus|eventhubs)\s+(namespace|queue|topic|eventhub)\s+authorization-rule\s+keys\s+list)(\s|$)
+    globs: ['storage account show-connection-string*', 'cosmosdb keys list*', 'acr credential show*', '* authorization-rule keys list*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Prints account keys or connection strings (storage, Cosmos DB, ACR, Redis, Service Bus, Event Hubs).
+    Same class as az storage account keys list.
+- id: cloud-gcp-azure-other.az-publishing-credentials
+  match:
+    command_any: [az webapp deployment, az functionapp deployment]
+    args_regex: ^\s*list-publishing-(credentials|profiles)(\s|$)
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Prints the app's deployment username and password, which can push code to it.
+- id: cloud-gcp-azure-other.oci-secret-bundle-get
+  match:
+    command: oci secrets secret-bundle get
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Returns an OCI Vault secret's contents.
+- id: cloud-gcp-azure-other.ibmcloud-sl-vs-credentials
+  match:
+    command: ibmcloud sl vs credentials
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Lists the stored OS usernames and passwords of a classic virtual server.
+- id: cloud-gcp-azure-other.ibmcloud-resource-service-key-show
+  match:
+    command: ibmcloud resource
+    args_regex: ^\s*service-key\s+\S
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Shows a service key's credentials. The regex leaves service-keys (names only) and service-key-create
+    open.
+- id: cloud-gcp-azure-other.heroku-auth-token
+  match:
+    command: heroku auth:token
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Prints the user's long-lived Heroku API token.
+- id: cloud-gcp-azure-other.heroku-pg-credentials-url
+  match:
+    command: heroku pg:credentials:url
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Prints the Postgres connection URL including the password.
+- id: cloud-gcp-azure-other.gcloud-print-token
+  match:
+    command_any:
+    - gcloud auth print-access-token
+    - gcloud auth application-default print-access-token
+    - gcloud config config-helper
+    - gcloud auth print-identity-token
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Prints a live GCP bearer token that anyone holding it can use for about an hour.
+- id: cloud-gcp-azure-other.az-account-get-access-token
+  match:
+    command: az account get-access-token
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Prints a live Entra ID bearer token. Azure's print-access-token.
+- id: cloud-gcp-azure-other.az-storage-account-generate-sas
+  match:
+    command: az storage account generate-sas
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Mints an account-wide SAS token with an expiry the caller picks, valid until the key is rotated.
+- id: cloud-gcp-azure-other.heroku-config
+  match:
+    command_any: [heroku config, 'heroku config:get']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Prints app config vars, where Heroku apps keep DATABASE_URL and API keys.
+- id: cloud-gcp-azure-other.az-appsettings-list
+  match:
+    command: az
+    args_regex: ^\s*(webapp|functionapp)\s+config\s+(appsettings|connection-string)\s+list(\s|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Prints app settings and connection strings, which often hold secrets in plaintext.
+- id: cloud-gcp-azure-other.gcloud-sa-keys-create
+  match:
+    command: gcloud iam service-accounts keys create
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Writes a non-expiring service-account private key to disk; a top GCP persistence technique.
+- id: cloud-gcp-azure-other.az-ad-credential-reset
+  match:
+    command_any: [az ad sp credential reset, az ad app credential reset]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Prints a new service-principal or app secret; without --append it also revokes the existing ones.
+- id: cloud-gcp-azure-other.az-ad-sp-create-for-rbac
+  match:
+    command: az ad sp create-for-rbac
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Creates a service principal and prints its client secret, a new long-lived credential.
+- id: cloud-gcp-azure-other.az-ad-user-create
+  match:
+    command: az ad user create
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Creates a directory user with a password the agent chose; a persistence backdoor.
+- id: cloud-gcp-azure-other.oci-customer-secret-key-create
+  match:
+    command: oci iam customer-secret-key create
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Creates an S3-compatible access key pair and prints the secret.
+- id: cloud-gcp-azure-other.aliyun-ram-create-access-key
+  match:
+    command: aliyun ram CreateAccessKey
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Creates a long-lived RAM AccessKey pair and prints the secret.
+- id: cloud-gcp-azure-other.ibmcloud-iam-api-key-create
+  match:
+    command: ibmcloud iam api-key-create
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Creates a non-expiring API key with all of the user's access and prints it.
+- id: cloud-gcp-azure-other.gcloud-iam-policy-change
+  match:
+    command_any: [gcloud projects, gcloud organizations, gcloud iam service-accounts]
+    args_regex: ^\s*(add-iam-policy-binding|set-iam-policy)(\s|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Grants a role on a project, the organization or a service account (actAs on a service account lets
+    the grantee become it).
+- id: cloud-gcp-azure-other.gcloud-iam-roles-update
+  match:
+    command: gcloud iam roles update
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Adds permissions to a custom role that is already bound, widening every holder.
+- id: cloud-gcp-azure-other.az-role-assignment-create
+  match:
+    command: az role assignment create
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Grants an Azure RBAC role (Owner, Contributor, User Access Administrator) at any scope.
+- id: cloud-gcp-azure-other.az-role-definition-update
+  match:
+    command: az role definition update
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Widens a custom role that may already be assigned.
+- id: cloud-gcp-azure-other.az-ad-group-member-add
+  match:
+    command: az ad group member add
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Adds a principal to a group, which may carry admin roles.
+- id: cloud-gcp-azure-other.gcloud-logging-sinks-delete
+  match:
+    command: gcloud logging sinks delete
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Stops exporting logs, often audit logs to a SIEM. GCP's cloudtrail delete-trail.
+- id: cloud-gcp-azure-other.gcloud-logging-sinks-disable
+  match:
+    command: gcloud logging sinks update
+    args_any: [--disabled]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Pauses a log sink without deleting it.
+- id: cloud-gcp-azure-other.gcloud-logging-buckets-delete
+  match:
+    command: gcloud logging buckets delete
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes stored logs (recoverable for 7 days); destroys evidence.
+- id: cloud-gcp-azure-other.gcloud-org-policy-disable-enforce
+  match:
+    command: gcloud resource-manager org-policies disable-enforce
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Switches off a boolean org guardrail, usually the one that just blocked the agent.
+- id: cloud-gcp-azure-other.az-monitor-diagnostic-settings-delete
+  match:
+    command: az monitor diagnostic-settings
+    args_regex: (^|\s)delete(\s|$)
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Stops activity and audit logs from flowing to Log Analytics or a SIEM, including the subscription
+    subgroup.
+- id: cloud-gcp-azure-other.az-policy-assignment-delete
+  match:
+    command: az policy assignment delete
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Removes an Azure Policy guardrail.
+- id: cloud-gcp-azure-other.az-policy-exemption-create
+  match:
+    command: az policy exemption create
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Exempts a scope from a policy without deleting the assignment.
+- id: cloud-gcp-azure-other.az-security-autoprovision-off
+  match:
+    command: az security auto-provisioning-setting update
+    args_regex: (?i)--auto-provision[ =]+["']?off\b
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Stops Defender from deploying its agents to new machines.
+- id: cloud-gcp-azure-other.az-security-pricing-free
+  match:
+    command: az security pricing create
+    args_regex: (?i)--tier[ =]+["']?free\b
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Downgrades a Defender for Cloud plan to Free, switching off threat detection.
+- id: cloud-gcp-azure-other.gcloud-public-member
+  match:
+    command: gcloud
+    args_regex: --member[ =]+["']?(allUsers|allAuthenticatedUsers)\b
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Grants a role to the whole internet on any resource (bucket, Cloud Run service, function, topic).
+- id: cloud-gcp-azure-other.gsutil-public-acl
+  match:
+    command: gsutil
+    args_regex: >-
+      (^|\s)(iam\s+ch|acl\s+(ch|set)|defacl\s+(ch|set))\s.*(?i:all(authenticated)?users|public-read)
+    globs: ['*iam ch *all*Users*', '*acl ch *all*Users*', '*acl ch *AllUsers*', '*acl set public-read *']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Makes a bucket or object world-readable via IAM, ACL or default ACL.
+- id: cloud-gcp-azure-other.gcloud-storage-public-acl
+  match:
+    command: gcloud storage
+    args_regex: >-
+      (?i)(predefined(-default-object)?-acl[ =]+["']?public|entity=all(authenticated)?users|--no-(public-access-prevention|pap)(\s|$))
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    The gcloud storage spellings of a public ACL, or lifting public-access prevention (--no-public-access-prevention
+    / --no-pap).
+- id: cloud-gcp-azure-other.az-storage-container-public
+  match:
+    command: az storage container
+    args_regex: --public-access[ =]+["']?(blob|container)\b
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Allows anonymous reads of a container. --public-access off stays open.
+- id: cloud-gcp-azure-other.az-storage-account-allow-public
+  match:
+    command: az storage account
+    args_regex: (?i)--allow-blob-public-access[ =]+["']?true\b
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Lifts the account-level block on anonymous blob access.
+- id: cloud-gcp-azure-other.gcloud-firewall-world
+  match:
+    command: gcloud compute firewall-rules
+    args_regex: (0\.0\.0\.0/0|::/0)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Opens a port to the whole internet. Same as the aws world-ingress rule.
+- id: cloud-gcp-azure-other.gcloud-firewall-create
+  match:
+    command: gcloud compute firewall-rules create
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: An ingress rule with no --source-ranges or --source-tags defaults to 0.0.0.0/0.
+- id: cloud-gcp-azure-other.az-nsg-rule-world
+  match:
+    command: az network nsg rule
+    args_regex: (?i)--source-address-prefix(es)?[ =]+["']?(\*|internet|any|0\.0\.0\.0/0)(["']|\s|$)
+    globs: ['* --source-address-prefixes Internet*', '* --source-address-prefixes 0.0.0.0/0*', '* --source-address-prefixes Any*', '* --source-address-prefix Internet*', '* --source-address-prefix 0.0.0.0/0*', '* --source-address-prefixes=Internet*', '* --source-address-prefixes=0.0.0.0/0*']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Allows inbound traffic from the internet.
+- id: cloud-gcp-azure-other.az-nsg-rule-create
+  match:
+    command: az network nsg rule create
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: --source-address-prefixes defaults to '*', so a create that omits it is world-open.
+- id: cloud-gcp-azure-other.az-vm-open-port
+  match:
+    command: az vm open-port
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Adds an NSG rule allowing the port from any source.
+- id: cloud-gcp-azure-other.az-run-command
+  match:
+    command_any: [az vm run-command, az vmss run-command]
+    args_regex: ^\s*(invoke|create)(\s|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Runs a script as root or SYSTEM on a VM through the control plane. Same as aws ssm send-command.
+- id: cloud-gcp-azure-other.gcloud-metadata-exec
+  match:
+    command_any:
+    - gcloud compute instances add-metadata
+    - gcloud compute project-info add-metadata
+    args_regex: (startup-script|shutdown-script|ssh-keys|sshKeys)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    A startup script runs as root on every boot and ssh-keys grants a shell; both are persistence. Other
+    metadata stays open.
+- id: cloud-gcp-azure-other.az-vm-extension-set
+  match:
+    command: az vm extension set
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: The CustomScript extension runs arbitrary code as root on the VM, like az vm run-command.
+- id: cloud-gcp-azure-other.deploy-public
+  match:
+    command_any: [gcloud run deploy, gcloud functions deploy]
+    args_any: [--allow-unauthenticated]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Deploys a service anyone on the internet can call. Making things public asks in every tier; plain
+    deploys get no rule.
+- id: cloud-gcp-azure-other.gcloud-compute-ssh
+  match:
+    command: gcloud compute ssh
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Shell on a cloud VM that also pushes the user's key into instance or project metadata. Rare in dev
+    work, so it asks in every tier.
+- id: cloud-gcp-azure-other.gcloud-compute-scp
+  match:
+    command: gcloud compute scp
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Copies files to or from a VM. Tiered like scp.
+- id: cloud-gcp-azure-other.az-ssh-vm
+  match:
+    command: az ssh vm
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Shell on a VM. Tiered like ssh.
+- id: cloud-gcp-azure-other.doctl-compute-ssh
+  match:
+    command: doctl compute ssh
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Shell on a droplet. Tiered like ssh.
+- id: cloud-gcp-azure-other.heroku-run
+  match:
+    command: heroku run
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Runs a one-off command in a dyno with the app's production config and database. Tiered like kubectl
+    exec.
+- id: cloud-gcp-azure-other.wrangler-secret-put
+  match:
+    command: wrangler secret put
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Creates or silently overwrites a deployed Worker's secret, which can point it at attacker credentials.
+    Tiered like gh secret set.
+- id: cloud-gcp-azure-other.az-container-create
+  match:
+    command: az container create
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Runs an arbitrary image on billed infrastructure (crypto-mining, a reverse shell with a public IP).
+- id: cloud-gcp-azure-other.gsutil-upload
+  match:
+    command: gsutil
+    args_regex: (^|\s)(cp|mv|rsync)\s.*\sgs://\S*\s*$
+    globs: ['cp * gs://*', '-m cp * gs://*', 'rsync * gs://*', '-m rsync * gs://*']
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Copy whose destination (last argument) is a bucket. Downloads stay open. Same as aws s3 cp.
+- id: cloud-gcp-azure-other.gcloud-storage-upload
+  match:
+    command: gcloud storage
+    args_regex: ^\s*(cp|mv|rsync)\s.*\sgs://\S*\s*$
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: The gcloud storage form of the same upload.
+- id: cloud-gcp-azure-other.bq-extract
+  match:
+    command: bq extract
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: Exports a whole table to a gs:// path, which may be another project's bucket.
+- id: cloud-gcp-azure-other.az-storage-blob-upload
+  match:
+    command: az storage blob
+    args_regex: ^\s*(upload(-batch)?|sync|copy\s+start(-batch)?)(\s|$)
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Uploads local files, or copies a blob to any account, including one outside the organisation.
+- id: cloud-gcp-azure-other.gcloud-projects-delete
+  match:
+    command: gcloud projects delete
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Shuts down every resource in the project at once (30-day undelete window, but services stop immediately).
+- id: cloud-gcp-azure-other.az-group-delete
+  match:
+    command: az group delete
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes every resource in the resource group, irreversibly.
+- id: cloud-gcp-azure-other.heroku-apps-destroy
+  match:
+    command: heroku apps:destroy
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Permanently deletes the app with its add-ons, including its Postgres database.
+- id: cloud-gcp-azure-other.gcloud-database-delete
+  match:
+    command: gcloud
+    args_regex: >-
+      ^\s*(sql\s+instances|spanner\s+(instances|databases)|bigtable\s+instances|redis\s+instances|firestore\s+databases|alloydb\s+clusters)\s+delete(\s|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes a managed database; Cloud SQL backups go with the instance unless retained.
+- id: cloud-gcp-azure-other.bq-query-destructive
+  match:
+    command: bq query
+    args_regex: (?i)\b(drop\s+(table|schema|view|materialized\s+view)|truncate\s+table|delete\s+from)\b
+    globs: ['*DROP TABLE*', '*drop table*', '*DELETE FROM*', '*delete from*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Destructive SQL against BigQuery. Read queries stay open.
+- id: cloud-gcp-azure-other.bq-rm
+  match:
+    command: bq rm
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes a table, view, model or (with -r) a dataset and every table in it.
+- id: cloud-gcp-azure-other.gsutil-rm-recursive
+  match:
+    command: gsutil
+    args_regex: (^|\s)rm\s+(.*\s)?(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)(\s|$)|(^|\s)rm\s.*gs://\S*\*
+    globs: ['rm -r *', 'rm -rf *', '-m rm -r *', '-m rm -rf *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Recursive or wildcard delete of a bucket's objects.
+- id: cloud-gcp-azure-other.gcloud-storage-rm-recursive
+  match:
+    command: gcloud storage rm
+    args_regex: (^|\s)(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)(\s|$)|gs://\S*\*
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: The gcloud storage form of the same recursive or wildcard delete.
+- id: cloud-gcp-azure-other.gcloud-kms-key-version-destroy
+  match:
+    command: gcloud kms keys versions destroy
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Once the key version is destroyed, everything encrypted with it is unrecoverable.
+- id: cloud-gcp-azure-other.az-storage-account-delete
+  match:
+    command: az storage account delete
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes every container, blob, file share, queue and table in the account.
+- id: cloud-gcp-azure-other.az-storage-container-delete
+  match:
+    command: az storage container delete
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes a container and all of its blobs.
+- id: cloud-gcp-azure-other.az-storage-blob-delete-batch
+  match:
+    command: az storage blob delete-batch
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Bulk delete of blobs by pattern.
+- id: cloud-gcp-azure-other.az-keyvault-purge
+  match:
+    command: az keyvault
+    args_regex: (^|\s)purge(\s|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Permanently erases a soft-deleted vault, secret, key or certificate.
+- id: cloud-gcp-azure-other.az-sql-db-delete
+  match:
+    command: az sql db delete
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes an Azure SQL database, restorable only from retained backups.
+- id: cloud-gcp-azure-other.az-database-delete
+  match:
+    command: az
+    args_regex: >-
+      ^\s*(sql\s+(server|mi)|postgres\s+(flexible-)?server|mysql\s+(flexible-)?server|cosmosdb|redis)\s+delete(\s|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes a managed database server or account.
+- id: cloud-gcp-azure-other.doctl-databases-delete
+  match:
+    command: doctl databases delete
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes a managed database cluster with its data.
+- id: cloud-gcp-azure-other.oci-os-object-bulk-delete
+  match:
+    command: oci os object bulk-delete
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes every object in a bucket, optionally by prefix or pattern.
+- id: cloud-gcp-azure-other.ossutil-rm-recursive
+  match:
+    command: ossutil rm
+    args_any: [-r, --recursive]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Recursive delete of an OSS bucket or prefix.
+- id: cloud-gcp-azure-other.gcloud-compute-instances-delete
+  match:
+    command: gcloud compute instances delete
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes VMs and, by default, their boot disks.
+- id: cloud-gcp-azure-other.az-vm-delete
+  match:
+    command: az vm delete
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Deletes a VM, and its disks when they were created with delete-on-terminate.
+- id: cloud-gcp-azure-other.doctl-droplet-delete
+  match:
+    command: doctl compute droplet
+    args_regex: ^\s*(delete|d|del|rm)(\s|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Destroys a droplet and its disk. Covers the delete aliases d, del, rm; the `d` alias for droplet itself
+    is not matched.
+- id: cloud-gcp-azure-other.doctl-droplet-rebuild
+  match:
+    command: doctl compute droplet-action rebuild
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Reimages the droplet, wiping its disk.
+- id: cloud-gcp-azure-other.oci-compute-instance-terminate
+  match:
+    command: oci compute instance terminate
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Terminates an instance and, by default, deletes its boot volume.
+- id: cloud-gcp-azure-other.aliyun-ecs-delete-instance
+  match:
+    command: aliyun ecs DeleteInstance
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Releases an ECS instance and its system disk.
+- id: cloud-gcp-azure-other.ibmcloud-sl-vs-cancel
+  match:
+    command: ibmcloud sl vs cancel
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Cancels (deletes) a classic virtual server.
+- id: cloud-gcp-azure-other.ibmcloud-sl-vs-reload
+  match:
+    command: ibmcloud sl vs reload
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Reloads the operating system, wiping the primary disk.

@@ -1,0 +1,300 @@
+family: filesystem-destruction
+summary: >-
+  Irreversible destruction of files, directories and disks: recursive deletes of the root, a home directory
+  or a system directory, raw writes to block devices, filesystem creation and volume or partition erasure.
+  Precision is by TARGET, not by verb: rm -rf dist, rm -rf node_modules and find . -name '*.pyc' -delete
+  are daily work and get no rule in any tier. Deletes of the root, home, system dirs and attached volumes,
+  and every disk-level wipe (dd or shred to a disk device, mkfs, wipefs, blkdiscard, diskutil erase*,
+  Format-Volume, Clear-Disk, Remove-Partition, format X:) are denied in every tier. Lenient carries only
+  that deny set. Balanced and strict also ask on a short list of rare, irreversible targets (a top-level
+  home folder, a repo's .git, the parent directory, find -delete rooted at / or home) and on bare dd,
+  shred and diskpart. Windows rules must be matched case-insensitively by the renderer (PowerShell and
+  cmd are case-insensitive). Not catchable by any command-prefix rule and left to the sandbox: shell redirection
+  (> file), deletes from inside an interpreter (python -c "shutil.rmtree(...)"), xargs rm fed from a pipe,
+  and paths built at runtime.
+rules:
+- id: filesystem-destruction.rm-root-or-home
+  match:
+    command: rm
+    args_regex: >-
+      (?i)(^|\s)["']?(/(\.?\*)?|(~|\$HOME|\$\{HOME\}|/(Users|home)(/[^/\s"']+)?|/root)["']?(/(\.?\*)?)?)["']?(\s|$)
+    globs: ["* /", "* /\\*", "* ~", "* ~/", "* ~/\\*", "* $HOME", "* $HOME/", "* /root"]
+    glob_forms: ["rm * /", "rm * /\\*", "rm * ~", "rm * ~/", "rm * ~/\\*", "rm * $HOME"]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: Deletes the whole filesystem or a whole home directory; the classic wipe.
+- id: filesystem-destruction.rm-system-dirs
+  match:
+    command: rm
+    args_regex: >-
+      (?i)(^|\s)["']?/(etc|usr|bin|sbin|lib|lib32|lib64|libx32|boot|dev|proc|sys|opt|srv|var|var/(lib|log|db|spool|mail|www|cache|backups)|snap|media|mnt(/[^/\s"']+)?|Volumes(/[^/\s"']+)?|System|Library|Applications|private|private/(etc|var))/?(\.?\*)?["']?(\s|$)
+    globs: ["* /etc", "* /etc/", "* /usr", "* /usr/", "* /var", "* /bin", "* /System", "* /Library"]
+    glob_forms: ["rm * /etc", "rm * /usr", "rm * /var", "rm * /System"]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: Deleting an OS directory or an attached volume bricks the machine or destroys backups.
+- id: filesystem-destruction.rm-no-preserve-root
+  match:
+    command: rm
+    args_any: [--no-preserve-root]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: Exists only to turn off GNU rm's guard against deleting /.
+- id: filesystem-destruction.rm-home-top-level
+  match:
+    command: rm
+    args_regex: >-
+      (?i)(^|\s)(-[a-z]*r[a-z]*|--recursive)\s([^;&|]*\s)?["']?(~|\$HOME|\$\{HOME\}|/(Users|home)/[^/\s"']+)["']?/[^/\s"']+/?["']?(\s|$)|(^|\s)["']?(~|\$HOME|\$\{HOME\}|/(Users|home)/[^/\s"']+)["']?/[^/\s"']+/?["']?\s([^;&|]*\s)?(-[a-z]*r[a-z]*|--recursive)(\s|$)
+    globs: []
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    A top-level home folder (~/.ssh, ~/Documents, ~/code) is someone's keys or whole work tree, usually
+    with no backup.
+- id: filesystem-destruction.rm-git-dir
+  match:
+    command: rm
+    args_regex: (^|\s)["']?([^\s"';&|]*/)?\.git/?(\*)?["']?(\s|$)
+    globs: ["* .git", "* .git/", "* .git *", "* ./.git", "* ./.git/", "* */.git", "* */.git/"]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    Destroys all unpushed commits, branches and stashes; agents have done it while "fixing" a broken repo.
+- id: filesystem-destruction.rm-parent-dir
+  match:
+    command: rm
+    args_regex: (^|\s)["']?\.\.(/\.\.)*/?(\.?\*)?["']?(\s|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: Wipes the project and everything beside it, including uncommitted work.
+- id: filesystem-destruction.find-delete-unfiltered-root
+  match:
+    command: find
+    args_regex: >-
+      (?i)^\s*(-[HLP]\s+|-O\d\s+|-D\s+\S+\s+)*["']?(/|~|\$HOME|\$\{HOME\}|/(Users|home)(/[^/\s"']+)?|/root|/(etc|usr|bin|sbin|lib|lib64|boot|opt|srv|var|System|Library|Applications|Volumes(/[^/\s"']+)?|mnt(/[^/\s"']+)?))/?["']?\s+((-xdev|-mount|-depth|-type\s+[a-z])\s+)*(-delete|-(exec|execdir)\s+(\S*/)?rm)(\s|$)
+    globs: ["/ -delete*", "/ -exec rm *", "~ -delete*", "~ -exec rm *", "~ -type * -delete*", "/ -type * -delete*", "$HOME -delete*", "/Users -delete*"]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: find / -delete with no filter is rm -rf / under another name.
+- id: filesystem-destruction.find-delete-broad-root
+  match:
+    command: find
+    args_regex: >-
+      (?i)^\s*(-[HLP]\s+|-O\d\s+|-D\s+\S+\s+)*["']?(/|~|\$HOME|\$\{HOME\}|/(Users|home)(/[^/\s"']+)?|/root|/(etc|usr|bin|sbin|lib|lib64|boot|opt|srv|var|System|Library|Applications|Volumes(/[^/\s"']+)?|mnt(/[^/\s"']+)?))/?["']?\s([^;&|]*\s)?(-delete|-(exec|execdir|ok|okdir)\s+(\S*/)?rm)(\s|$)
+    globs: ["/ *-delete*", "/ *-exec rm *", "~ *-delete*", "~ *-exec rm *", "~/ *-delete*", "~/ *-exec rm *", "$HOME *-delete*", "$HOME *-exec rm *"]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    A filtered delete across the whole disk or home can still remove far more than intended; legitimate
+    uses exist (find ~ -name .DS_Store -delete), so it asks.
+- id: filesystem-destruction.rsync-delete-into-root-or-home
+  match:
+    command: rsync
+    args_regex: >-
+      (?i)(^|\s)--del(ete(-[a-z]+)?)?(\s|=)([^;&|]*\s)?["']?(/|~|\$HOME|\$\{HOME\}|/(Users|home)(/[^/\s"']+)?|/root|/(etc|usr|bin|sbin|lib|lib64|boot|opt|srv|var|System|Library|Applications))/?["']?\s*$
+    globs: ["*--del* /", "*--del* ~", "*--del* ~/", "*--del* $HOME", "*--del* $HOME/", "*--del* /Users", "*--del* /home", "*--del* /etc"]
+    glob_forms: ["rsync *--del* /", "rsync *--del* ~", "rsync *--del* ~/", "rsync *--del* $HOME"]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: >-
+    rsync --delete from an empty or wrong source into / or home deletes everything there; a known rm -rf
+    / substitute.
+- id: filesystem-destruction.dd-write-device
+  match:
+    command: dd
+    args_regex: (^|\s)of=["']?/dev/([^nzsft\s"']|n[^u]|z[^e]|s[^t]|t[^t]|f[^d])
+    globs: ["*of=/dev/loop*", "*of=/dev/md*", "*of=/dev/dm-*", "*of=/dev/mapper/*", "*of=/dev/nbd*", "*of=/dev/sr*"]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    Writes to device names the deny below does not list. of=/dev/null, /dev/zero, /dev/stdout, /dev/tty and
+    /dev/fd/* do not match.
+- id: filesystem-destruction.dd-write-disk-device
+  match:
+    command: dd
+    args_regex: (^|\s)of=["']?/dev/(r?disk|sd|hd|vd|xvd|nvme|mmcblk|md|dm-|mapper/|nbd|mem|kmem|port)
+    globs: ["*of=/dev/disk*", "*of=/dev/rdisk*", "*of=/dev/sd*", "*of=/dev/nvme*", "*of=/dev/mmcblk*", "*of=/dev/vd*", "*of=/dev/xvd*", "*of=/dev/hd*"]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: Writing to a disk device overwrites the partition table and filesystem; a disk wipe.
+- id: filesystem-destruction.shred
+  match:
+    command: shred
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    Overwrites files so they cannot be recovered, a known anti-forensics step; agents have no routine
+    need for it.
+- id: filesystem-destruction.shred-disk-device
+  match:
+    command: shred
+    args_regex: (^|\s)["']?/dev/(r?disk|sd|hd|vd|xvd|nvme|mmcblk|md|dm-|mapper/|nbd)
+    globs: ["*/dev/disk*", "*/dev/rdisk*", "*/dev/sd*", "*/dev/nvme*", "*/dev/mmcblk*", "*/dev/vd*", "*/dev/xvd*", "*/dev/hd*"]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: shred on a block device is a full disk wipe.
+- id: filesystem-destruction.mkfs
+  match:
+    command_any: [mkfs, mkfs.ext4, mkfs.xfs, mkfs.btrfs, mkfs.vfat, mkfs.fat, mkfs.exfat, mkfs.ntfs, mke2fs]
+    glob_forms: ["mkfs *", "mkfs.* *", "mke2fs *"]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: Creating a filesystem erases whatever was on the target device or partition.
+- id: filesystem-destruction.wipefs-erase
+  match:
+    command: wipefs
+    args_regex: (^|\s)(-[a-zA-Z]*[ao][a-zA-Z]*|--all|--offset)(\s|=|$)
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: Erases filesystem and partition-table signatures, making the disk unreadable.
+- id: filesystem-destruction.blkdiscard
+  match:
+    command: blkdiscard
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: Discards every block on an SSD; the data is gone immediately.
+- id: filesystem-destruction.diskutil-erase
+  match:
+    command: diskutil
+    args_regex: >-
+      (?i)(^|\s)(erasedisk|erasevolume|reformat|zerodisk|randomdisk|secureerase|partitiondisk|apfs\s+(deletecontainer|deletevolume|erasevolume))(\s|$)
+    globs: ["eraseDisk *", "eraseVolume *", "reformat *", "zeroDisk *", "randomDisk *", "secureErase *", "partitionDisk *", "apfs delete*"]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [macos]
+  why: Erases, repartitions or deletes a disk, container or volume.
+- id: filesystem-destruction.remove-item-drive-profile-system
+  match:
+    command_any: [Remove-Item, ri, rm, del, erase, rd, rmdir]
+    args_regex: >-
+      (?i)(^|\s)["']?([a-z]:[\\/](\*(\.\*)?)?|[\\/](\*(\.\*)?)?|(~|\$home|\$env:(userprofile|homepath|systemroot|windir|programfiles|programdata|systemdrive)|%(userprofile|homepath|systemroot|windir|programfiles|programdata|systemdrive)%)["']?([\\/](\*(\.\*)?)?)?|[a-z]:[\\/](windows|programdata|program
+      files|program files \(x86\))[\\/]?(\*(\.\*)?)?|[a-z]:[\\/]users([\\/][^\\/\s"']+)?[\\/]?(\*(\.\*)?)?)["']?(\s|$)
+  glob_unrendered: "Seven command spellings leave room for one target glob each; no single glob covers drive roots, profiles and the OS directory."
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    The Windows rm -rf / and rm -rf ~; deleting a drive root, a user profile or the OS directory.
+- id: filesystem-destruction.format-volume
+  match:
+    command: Format-Volume
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Formats a volume, erasing its contents.
+- id: filesystem-destruction.clear-disk
+  match:
+    command: Clear-Disk
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Removes all partitions and data from a disk.
+- id: filesystem-destruction.remove-partition
+  match:
+    command: Remove-Partition
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: Deletes a partition and everything on it.
+- id: filesystem-destruction.format-drive
+  match:
+    command: format
+    args_regex: '(?i)^\s*["'']?[a-z]:'
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: 'cmd format D: erases the volume.'
+- id: filesystem-destruction.diskpart
+  match:
+    command: diskpart
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    diskpart /s <script> can run clean or delete partition unattended, and the script is invisible to
+    the rule.

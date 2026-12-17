@@ -1,0 +1,8 @@
+{
+  "ChatEditorPreferCopilotHarness": true,
+  "ChatTemporaryDefaultToLocalHarness": false,
+  "ChatToolsAutoApprove": false,
+  "Claude3PIntegration": false,
+  "Codex3PIntegration": false,
+  "UpdateMode": "default"
+}

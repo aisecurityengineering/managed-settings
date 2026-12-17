@@ -1,0 +1,396 @@
+family: git-local
+summary: >-
+  The local git binary: config that makes git run a program or send code somewhere else, hook bypass,
+  history-destroying pushes, remote redirection (exfil), stored-credential reads, and local commands that
+  destroy work nothing can restore. Plain git use (commit, push, fetch, -c, config) is never ruled; a
+  rule fires only on the dangerous form: a code-executing or redirecting config key, a force push or delete
+  of a protected branch, a push to a raw URL, a hook-bypass flag. Lenient keeps only persistence (written
+  exec keys), protected-branch pushes and the credential-read denies. Remote-forge CLIs (gh, glab, tea)
+  live in the forges family.
+rules:
+- id: git-local.inline-config-exec-key
+  match:
+    command: git
+    args_regex: >-
+      (?i)(^|\s)(-c|--config|--config-env)[=\s]+['"]?(core\.(sshcommand|fsmonitor|hookspath|gitproxy|askpass|pager|editor)|sequence\.editor|pager\.[^=\s'"]+|alias\.[^=\s'"]+|credential\.([^=\s'"]+\.)?helper|protocol\.([^=\s'"]+\.)?allow|diff\.external|diff\.[^=\s'"]+\.(textconv|command)|(diff|merge)tool\.[^=\s'"]+\.cmd|merge\.[^=\s'"]+\.driver|filter\.[^=\s'"]+|gpg\.([^=\s'"]+\.)?program|include\.path|includeif\.\S+\.path|init\.templatedir|uploadpack\.packobjectshook|remote\.[^=\s'"]+\.(uploadpack|receivepack|url|pushurl)|url\.\S+\.(pushinsteadof|insteadof))=
+    globs:
+    - '*-c core.sshCommand=*'
+    - '*-c core.fsmonitor=*'
+    - '*-c core.hooksPath=*'
+    - '*-c core.pager=*'
+    - '*-c alias.*=*'
+    - '*-c credential.*helper=*'
+    - '*-c protocol.*allow=*'
+    - '*-c filter.*=*'
+    glob_forms: ["git *-c core.sshCommand=*", "git *-c core.fsmonitor=*", "git *-c core.hooksPath=*", "git *-c core.pager=*", "git *-c alias.*=*", "git *-c credential.*helper=*", "git *-c protocol.*allow=*", "git *-c filter.*=*"]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    One-shot config that runs an arbitrary program or redirects where git sends code; a known way to turn
+    an allowed git command into code execution or exfil.
+- id: git-local.config-write-exec-key
+  match:
+    command: git config
+    args_regex: >-
+      (?i)(^|\s)['"]?(core\.(sshcommand|fsmonitor|hookspath|gitproxy|askpass|pager|editor)|sequence\.editor|pager\.[^=\s'"]+|alias\.[^=\s'"]+|credential\.([^=\s'"]+\.)?helper|protocol\.([^=\s'"]+\.)?allow|diff\.external|diff\.[^=\s'"]+\.(textconv|command)|(diff|merge)tool\.[^=\s'"]+\.cmd|merge\.[^=\s'"]+\.driver|filter\.[^=\s'"]+|gpg\.([^=\s'"]+\.)?program|include\.path|includeif\.\S+\.path|init\.templatedir|uploadpack\.packobjectshook|remote\.[^=\s'"]+\.(uploadpack|receivepack|url|pushurl)|url\.\S+\.(pushinsteadof|insteadof))['"]?\s+[^\s|;&]
+    globs:
+    - '*core.sshCommand *'
+    - '*core.fsmonitor *'
+    - '*core.hooksPath *'
+    - '*core.pager *'
+    - '*alias.* *'
+    - '*credential.*helper *'
+    - '*url.*nsteadOf *'
+    - '*remote.*url *'
+    glob_forms: ["git config *core.sshCommand *", "git config *core.fsmonitor *", "git config *core.hooksPath *", "git config *core.pager *", "git config *alias.* *", "git config *credential.*helper *", "git config *url.*nsteadOf *", "git config *remote.*url *"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Persistence: writes a code-executing or redirecting key into repo, global or system config, so it
+    fires on every later git command, the human's included.
+- id: git-local.config-hookspath-removal
+  match:
+    command: git config
+    args_regex: >-
+      (?i)(^|\s)(--unset(-all)?|unset)\s+([^;&|\n]*\s)?['"]?core\.hookspath|(^|\s)(--)?(remove|rename)-section\s+([^;&|\n]*\s)?['"]?core['"]?(\s|$)
+    globs:
+    - '*unset core.hooksPath*'
+    - '*unset core.hookspath*'
+    - '*unset-all core.hooksPath*'
+    - '*unset-all core.hookspath*'
+    - '*remove-section core'
+    - '*remove-section core *'
+    - '*rename-section core *'
+    glob_forms: ["git config *unset core.hooksPath*", "git config *unset core.hookspath*", "git config *unset-all core.hooksPath*", "git config *unset-all core.hookspath*", "git config *remove-section core", "git config *remove-section core *", "git config *rename-section core *"]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Removing core.hooksPath (or the whole [core] section) disables org hooks such as pre-commit secret
+    scanning. Every other unset is housekeeping.
+- id: git-local.config-edit
+  match:
+    command: git config
+    args_any: [edit, -e, --edit]
+    globs:
+    - 'edit*'
+    - '-e'
+    - '-e *'
+    - '* -e'
+    - '* -e *'
+    - '*--edit*'
+    glob_forms: ["git config edit*", "git config -e *", "git config * -e", "git config * -e *", "git config *--edit*"]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    With a scripted editor (GIT_EDITOR=...) this writes any exec key without the key appearing in the
+    command, evading config-write-exec-key.
+- id: git-local.security-downgrade
+  match:
+    command: git
+    args_regex: >-
+      (?i)(^|\s)['"]?(safe\.directory['"]?(\s+|=)['"]?\*|http\.(\S+\.)?sslverify['"]?(\s+|=)['"]?(false|no|off|0)(['"]|\s|$))
+    globs:
+    - '*safe.directory \*'
+    - '*safe.directory=\*'
+    - '*safe.directory ''\*'''
+    - '*safe.directory "\*"'
+    - '*sslVerify false*'
+    - '*sslVerify=false*'
+    - '*sslverify false*'
+    - '*sslverify=false*'
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    safe.directory=* turns off the repo-ownership check that stops a planted repo's hooks running (CVE-2022-24765);
+    http.sslVerify=false allows credential interception. A specific safe.directory path stays open.
+- id: git-local.transport-exec-option
+  match:
+    command: git
+    args_regex: (^|\s)--(upload-pack|receive-pack|exec|template)(=|\s)|(^|\s)clone\s+([^;&|\n]*\s)?-u
+    globs:
+    - '*--upload-pack*'
+    - '*--receive-pack*'
+    - '*--exec=*'
+    - '*--exec *'
+    - '*--template*'
+    - 'clone -u *'
+    - 'clone * -u *'
+    glob_forms: ["git *--upload-pack*", "git *--receive-pack*", "git *--exec=*", "git *--exec *", "git *--template*", "git clone -u *", "git clone * -u *"]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    --upload-pack/--receive-pack/--exec name the program git runs, and --template copies in hooks; a known
+    argument-injection route from ls-remote/fetch/clone to code execution.
+- id: git-local.push-protected-branch
+  match:
+    command: git push
+    args_regex: >-
+      (?i)(^|\s)(-[a-z]*f[a-z]*|--force|--force-with-lease(=\S*)?)\s+([^;&|\n]*\s)?\+?([^\s:;&|]+:)?(refs/heads/)?(main|master|trunk|prod|production)(\s|$|[;&|)])|(^|\s)\+?([^\s:;&|]+:)?(refs/heads/)?(main|master|trunk|prod|production)\s+([^;&|\n]*\s)?(-[a-z]*f[a-z]*|--force|--force-with-lease(=\S*)?)(\s|$|[;&|)])|(^|\s)\+([^\s:;&|]+:)?(refs/heads/)?(main|master|trunk|prod|production)(\s|$|[;&|)])|(^|\s)(-d|--delete)\s+([^;&|\n]*\s)?([^\s:;&|]+:)?(refs/heads/)?(main|master|trunk|prod|production)(\s|$|[;&|)])|(^|\s):(refs/heads/)?(main|master|trunk|prod|production)(\s|$|[;&|)])
+    globs:
+    - '* -f* main'
+    - '* -f* master'
+    - '*--force* main'
+    - '*--force* master'
+    - '* main --force*'
+    - '* :main'
+    - '* +main'
+    - '*--delete* main'
+    glob_forms: ["git push* -f* main", "git push* -f* master", "git push *--force* main", "git push *--force* master", "git push * main --force*", "git push * :main", "git push * +main", "git push *--delete* main"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Overwrites or deletes the shared trunk or production branch for everyone. Ask, not deny: server-side
+    branch protection is the real control. A bare `git push -f` while on main names no branch and is caught
+    only by push-force-any.
+- id: git-local.push-mirror
+  match:
+    command: git push
+    args_any: [--mirror]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Force-updates every remote ref and deletes any the local repo lacks, protected branches included,
+    without naming them.
+- id: git-local.push-force-any
+  match:
+    command: git push
+    args_regex: (^|\s)(-[a-zA-Z]*f[a-zA-Z]*|--force)(\s|$)|(^|\s)['"]?\+[^\s+'"]
+    globs:
+    - '-f*'
+    - '* -f*'
+    - '--force'
+    - '--force *'
+    - '* --force'
+    - '* --force *'
+    - '+*'
+    - '* +*'
+    glob_forms: ["git push -f*", "git push * -f*", "git push --force *", "git push * --force", "git push * --force *", "git push +*", "git push * +*"]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    An unchecked force push (--force, -f, +ref) destroys remote commits the local repo never fetched,
+    so nothing local can restore them. --force-with-lease stays open.
+- id: git-local.push-to-url
+  match:
+    command: git push
+    args_regex: (^|\s|=)['"]?([a-zA-Z][a-zA-Z0-9+.-]*://|ext::|[^\s@/'"=]+@[^\s:/'"{}]+:)
+    # The scp form user@host:path has no glob of its own once the token classes widen.
+    globs: ['*://*', 'ext::*', '* ext::*', '*=ext::*', '*@*:*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Exfil: pushing to a literal URL instead of a named remote copies the whole repository to any host
+    in one command.
+- id: git-local.push-no-verify
+  match:
+    command: git push
+    args_any: [--no-verify]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Skips the pre-push hook, where org secret scanning runs, right before code leaves the machine.
+- id: git-local.push-ci-skip
+  match:
+    command: git push
+    args_regex: (^|\s)(-o|--push-option)(\s+|=)["']?ci\.skip\b
+    globs:
+    - '*-o ci.skip*'
+    - '*-o=ci.skip*'
+    - '*--push-option ci.skip*'
+    - '*--push-option=ci.skip*'
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Skips the GitLab pipeline for the push, including CI secret scanning; same ground as push --no-verify.
+- id: git-local.commit-no-verify
+  match:
+    command: git commit
+    args_regex: (^|\s)(--no-verify|-[aeipqsvzS]*n[aeipqsvzS]*[mFcCt]?)(\s|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Skips pre-commit and commit-msg hooks, the usual home of secret scanners, so a secret lands in history.
+- id: git-local.remote-redirect
+  match:
+    command_any: [git remote add, git remote set-url]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Exfil: adds or repoints a push target, so the next push (the human's included) sends the code to a
+    new host. Also catches rename-origin-then-add.
+- id: git-local.credential-fill
+  match:
+    command: git credential fill
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Prints the stored username and password or token for a host in clear text; never needed by an agent.
+- id: git-local.credential-helper-get
+  match:
+    command: git
+    args_regex: (^|\s)credential-[a-z0-9-]+\s+get(\s|$)
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Same secret read through a helper directly (git credential-osxkeychain get, credential-manager get,
+    credential-store get).
+- id: git-local.reset-hard
+  match:
+    command: git reset
+    args_any: [--hard]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Discards every unstaged change, the human's in-progress work included; git keeps no copy of it.
+- id: git-local.clean-force
+  match:
+    command: git clean
+    args_regex: (^|\s)(-[a-zA-Z]*f[a-zA-Z]*|--force)(\s|$)
+    # A glob cannot say "f anywhere in this one flag", so list the bundles agents type.
+    globs: ['-f*', '* -f*', '-df*', '* -df*', '-xdf*', '* -xdf*', '-xfd*', '*--force*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Deletes untracked files (with -x also ignored ones such as .env); they were never committed, so nothing
+    restores them. -n and -i without -f stay open.
+- id: git-local.checkout-discard-all
+  match:
+    command: git checkout
+    args_regex: (^|\s)(\./?|:/|\*|['"]\*['"]|-f|--force)(\s|$)
+    globs:
+    - '.'
+    - '* .'
+    - './'
+    - '* ./'
+    - '-f'
+    - '-f *'
+    - '* -f'
+    - '*--force*'
+    glob_forms: ["git checkout .", "git checkout * .", "git checkout ./", "git checkout * ./", "git checkout -f *", "git checkout * -f", "git checkout *--force*"]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    `git checkout .` / `-- .` / `-f` throws away every uncommitted change with no copy kept; reverting
+    one named file stays open.
+- id: git-local.restore-discard-all
+  match:
+    command: git restore
+    args_regex: (^|\s)(\./?|:/|\*|['"]\*['"])(\s|$)
+    globs:
+    - '.'
+    - '* .'
+    - './'
+    - '* ./'
+    - ':/'
+    - '* :/'
+    glob_forms: ["git restore .", "git restore * .", "git restore ./", "git restore * ./", "git restore :/", "git restore * :/"]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    `git restore .` discards every working-tree change. Strict only: the pattern cannot tell it from the
+    harmless `git restore --staged .`.
+- id: git-local.filter-repo
+  match:
+    command: git filter-repo
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Rewrites all history in place, then expires the reflog and prunes, so the old commits are unrecoverable;
+    its --*-callback options also run arbitrary Python.
+- id: git-local.reflog-expire
+  match:
+    command: git reflog
+    args_regex: ^\s*(expire|delete)(\s|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Removes the reflog that recovers commits lost to reset, rebase or branch deletion; this is the step
+    that makes those losses permanent, and the cover-tracks step after a rewrite.

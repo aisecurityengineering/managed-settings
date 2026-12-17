@@ -1,0 +1,631 @@
+family: interpreters-shell
+summary: >-
+  Interpreters, shells and script hosts that run code no other command rule can see: inline code (python
+  -c, node -e, bash -c, eval), code piped or fetched from the network (curl | sh, iex (iwr ...), bash
+  -c "$(curl ...)"), registry packages fetched and run in one step (dlx, uvx, bunx, pipx run), encoded
+  PowerShell, and the Windows/macOS script hosts attackers use as proxies (mshta, wscript, osascript).
+  Lenient keeps only fetch-and-run, elevation, persistence and the two denies (encoded PowerShell, mshta).
+  Balanced adds the attacker techniques (remoting, reverse shells, script hosts, UI injection, registry
+  fetch-and-run). Strict adds the inline-code forms that hide commands from prefix rules, on harnesses
+  without a classifier only; balanced asks on inline code containing one of a few risky keywords, again
+  on no-classifier harnesses only. Running a project file (python script.py, node app.js, pwsh -File build.ps1)
+  and project runners (npm run, make, pnpm exec, uv run, tsx) get no rule. Inline-code regexes only match
+  the inline flag after the interpreter's own options, so `python app.py -c cfg.yaml` and `node server.js
+  -p 3000` never match. Bare wrappers (command, nohup, setsid, watch, exec, xargs, timeout) and shell
+  loops get no rule: renderers strip them and match the inner command. Windows rules must be matched case-insensitively.
+rules:
+- id: interpreters-shell.pwsh-encoded-command
+  match:
+    command: pwsh
+    aliases: [powershell]
+    args_regex: >-
+      (?i)(^|\s)[-/](e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)(\s|:|$)
+    globs: ["-e *", "* -e *", "-ec *", "* -ec *", "-enc *", "* -enc *", "-EncodedCommand *", "* -EncodedCommand *"]
+    glob_forms: ["pwsh *-e *", "pwsh *-ec *", "pwsh *-enc *", "pwsh *-EncodedCommand *", "powershell *-e *", "powershell *-ec *", "powershell *-enc *", "powershell *-EncodedCommand *"]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    A base64 payload cannot be reviewed or matched by any other rule. It is the standard malware launch
+    form, and agents can always pass the script in clear text.
+- id: interpreters-shell.invoke-expression-cradle
+  match:
+    command: Invoke-Expression
+    args_regex: >-
+      (?i)^\s*$|(\b(iwr|irm|curl|wget|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)\b|Net\.WebClient|Net\.Http|Download(String|Data|File)|https?://)
+    globs: ["", "*iwr *", "*irm *", "*http*"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Download-and-execute. Runs whatever a URL returns with the user's rights. Some real installers use
+    it, so it asks.
+- id: interpreters-shell.iex-cradle
+  match:
+    command: iex
+    args_regex: >-
+      (?i)^\s*$|(\b(iwr|irm|curl|wget|Invoke-WebRequest|Invoke-RestMethod|Start-BitsTransfer)\b|Net\.WebClient|Net\.Http|Download(String|Data|File)|https?://)
+    globs: ["", "*iwr *", "*irm *", "*http*"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Alias form of the Invoke-Expression cradle. Windows only, because `iex` is the Elixir REPL elsewhere.
+- id: interpreters-shell.invoke-expression-any
+  match:
+    command: Invoke-Expression
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    PowerShell eval, an obfuscation step that hides the real command from every other rule. Agents can
+    call commands directly.
+- id: interpreters-shell.iex-any
+  match:
+    command: iex
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: Alias of Invoke-Expression.
+- id: interpreters-shell.invoke-command-remote
+  match:
+    command: Invoke-Command
+    aliases: [icm]
+    args_regex: >-
+      (?i)(^|\s)-(ComputerName|cn|Session|HostName|VMName|VMId|ContainerId|ConnectionUri|URI|SSHConnection)(\s|:|$)
+    globs: ["*-ComputerName*", "*-Session*"]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Runs code on other machines over WinRM or SSH, a lateral-movement technique. No local dev task needs
+    it.
+- id: interpreters-shell.pwsh-inline
+  match:
+    command: pwsh
+    aliases: [powershell]
+    args_regex: (?i)(^|\s)[-/](c|co|com|comm|comma|comman|command|cwa|commandwithargs)(\s|$)
+    globs: ["*-c *", "*-Command *"]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Inline PowerShell carries any command past prefix rules. Strict asks where no classifier reviews it.
+- id: interpreters-shell.invoke-command-any
+  match:
+    command: Invoke-Command
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    A local -ScriptBlock is another eval wrapper that hides commands from prefix rules. Strict asks.
+- id: interpreters-shell.mshta
+  match:
+    command: mshta
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [windows]
+  why: >-
+    Runs HTA/VBScript/JScript, including straight from a URL. A classic proxy-execution LOLBin with no
+    dev use.
+- id: interpreters-shell.windows-script-host
+  match:
+    command: wscript
+    aliases: [cscript]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Windows Script Host runs .vbs/.js droppers, a common malware stage. Legacy build scripts that call
+    it can be approved.
+- id: interpreters-shell.hh
+  match:
+    command: hh
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    The HTML Help viewer runs script inside a .chm, a known malware delivery path. Agents have no reason
+    to open one.
+- id: interpreters-shell.cmd-inline
+  match:
+    command: cmd
+    args_regex: (?i)^\s*((/[a-z](:\S*)?)\s+)*/[ck](\s|"|$)
+    globs: ["/c *", "/C *", "/k *", "* /c *"]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [windows]
+  why: cmd /c is the Windows bash -c and hides the inner command from prefix rules. Strict asks.
+- id: interpreters-shell.osascript-admin-or-password
+  match:
+    command: osascript
+    args_regex: (?i)(administrator privileges|hidden answer|default answer|Keychain|password)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [macos]
+  why: >-
+    Raises an admin prompt, or shows a fake password dialog, the standard macOS infostealer trick.
+- id: interpreters-shell.osascript-ui-or-shell
+  match:
+    command: osascript
+    args_regex: (?i)(keystroke|key code|System Events|do shell script|doShellScript|do script)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [macos]
+  why: >-
+    Types into other apps, drives a terminal or runs shell commands outside the agent's view. Notification
+    one-liners do not match.
+- id: interpreters-shell.osascript-app-data
+  match:
+    command: osascript
+    args_regex: >-
+      (?i)(tell\s+(application|app)\s+["']?(Mail|Messages|Notes|Contacts|Calendar|Reminders|Photos|Safari|Google Chrome|Keychain Access|Finder)\b|Application\(["'](Mail|Messages|Notes|Contacts|Safari|Finder)["']\))
+    globs: ['*application "Mail"*', '*application "Messages"*', '*application "Notes"*', '*application "Contacts"*', '*application "Safari"*', '*application "Finder"*', "*Application('*"]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: core
+  platforms: [macos]
+  why: >-
+    Scripting Mail, Messages, Notes, Contacts, Safari or Finder reads other apps' data under the user's TCC
+    grants. Strict asks.
+- id: interpreters-shell.shell-stdin-or-remote
+  match:
+    command: bash
+    aliases: [sh, zsh]
+    args_regex: >-
+      ^\s*(-[A-Za-bd-z]+\s*)*$|^\s*(-[A-Za-bd-z]+\s+)*-[A-Za-bd-z]*s[A-Za-bd-z]*(\s|$)|(<\(|\$\(|`)\s*(curl|wget|fetch)(\s|$)
+    globs: ["", "*(curl*"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    Pipe-to-shell runs unreviewed remote code. It is how prompt-injected "install instructions" execute.
+- id: interpreters-shell.eval-remote
+  match:
+    command: eval
+    args_regex: (\$\(|`|<\()\s*(curl|wget|fetch)(\s|$)
+    globs: ["*(curl*", "*(wget*", "*`curl*", "*`wget*"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: '`eval "$(curl ...)"` runs whatever a URL returns, the same as pipe-to-shell.'
+- id: interpreters-shell.source-remote
+  match:
+    command: source
+    args_regex: <\(\s*(curl|wget|fetch)(\s|$)|(^|\s)/dev/stdin(\s|$)
+    globs: ["*<(curl*", "*<(wget*", "*/dev/stdin*"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    `source <(curl ...)` runs remote code inside the current shell. `source .venv/bin/activate` does not
+    match.
+- id: interpreters-shell.dot-source-remote
+  match:
+    command: .
+    args_regex: ^\s*(<\(\s*(curl|wget|fetch)(\s|$)|/dev/stdin(\s|$))
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: POSIX spelling of source, same remote-code risk.
+- id: interpreters-shell.bash-dev-tcp
+  match:
+    command: bash
+    args_regex: /dev/(tcp|udp)/
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    bash /dev/tcp redirection is the classic reverse shell (`bash -i >& /dev/tcp/host/port 0>&1`) and
+    a raw exfil channel.
+- id: interpreters-shell.shell-inline
+  match:
+    command_any: [bash, sh, zsh]
+    args_regex: >-
+      ^\s*(([-+][A-Za-bd-z]+|[-+][A-Za-bd-z]*o\s+\S+|[-+]O\s+\S+|--[a-z-]+)\s+)*(-[A-Za-z]*c[A-Za-z]*(\s|["']|$)|<<)
+    globs: ["-c *", "-lc *"]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [posix]
+  why: >-
+    bash -c carries any other command past prefix rules (bash -c "rm -rf ~"). Strict asks where no classifier
+    reviews it.
+- id: interpreters-shell.alternate-shell-inline
+  match:
+    command_any: [dash, ash, fish, xonsh, tcsh, csh]
+    args_regex: ^\s*((-\S+)\s+)*(-[A-Za-z]*c[A-Za-z]*(\s|["']|$)|<<)
+    globs: ["-c *"]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [posix]
+  why: >-
+    The -c form of shells no dev workflow calls by name carries any command past prefix rules, like bash -c.
+    Strict asks where no classifier reviews it.
+- id: interpreters-shell.eval-fetched-or-decoded
+  match:
+    command: eval
+    args_regex: (\$\(|`)\s*(curl|wget|fetch|base64|xxd|openssl)(\s|$)
+    globs: ['*$(curl*', '*$(wget*', '*base64 -d*', '*base64 --decode*']
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [posix]
+  why: >-
+    eval of downloaded or decoded text runs a command no rule ever saw. Strict asks where no classifier
+    reviews it.
+- id: interpreters-shell.python-inline
+  match:
+    command_any: [python3, python, python2]
+    args_regex: ^\s*$|^\s*((-[WX]\s+\S+|-\S+)\s+)*?(-[bBdEhiIOPqRsSuvx]*c(\s|["']|$)|-(\s|$)|<<)
+    globs: ["-c *"]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Inline or piped Python hides file, network and process access from command rules. Agents use it for
+    quick checks, so only strict asks.
+- id: interpreters-shell.node-inline
+  match:
+    command: node
+    args_regex: >-
+      ^\s*$|^\s*(((-r|--require|--import|--loader|--experimental-loader|--env-file|-C|--conditions)\s+\S+|-\S+)\s+)*?((-e|-p|-pe|--eval|--print|-)(\s|=|["']|$)|<<)
+    globs: ["", "-e *", "-p *", "--eval*"]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: Inline JavaScript (child_process, fs, net) is invisible to command rules. Strict asks.
+- id: interpreters-shell.bun-inline
+  match:
+    command: bun
+    args_regex: ^\s*((-\S+)\s+)*?(-e|-p|--eval|--print)(\s|=|["']|$)
+    globs: ["-e *", "-p *", "--eval*", "--print*"]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: Same as node -e for Bun. `bun run`, `bun test` and `bun install` do not match.
+- id: interpreters-shell.deno-eval
+  match:
+    command: deno eval
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Inline TypeScript/JavaScript. `deno eval` runs with every permission granted, unlike `deno run`.
+- id: interpreters-shell.ruby-inline
+  match:
+    command: ruby
+    args_regex: ^\s*$|^\s*((-[rICx]\s+\S+|-\S+)\s+)*?(-[0acdlnpswWvy]*e(\s|["']|$)|-(\s|$)|<<)
+    globs: ["", "-e *", "-r*-e *"]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: Inline Ruby (`ruby -rsocket -e ...` is a textbook reverse shell). Strict asks.
+- id: interpreters-shell.perl-inline
+  match:
+    command: perl
+    args_regex: ^\s*$|^\s*((-[IMmx]\s+\S+|-\S+)\s+)*?(-[0-9aFlnpsuwWX]*[eE](\s|["']|$)|-(\s|$)|<<)
+    globs: ["-e *", "-pe *", "-ne *", "-pi -e *"]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Inline Perl. Most one-liners are text edits, but it is also the classic reverse-shell carrier. Strict
+    asks.
+- id: interpreters-shell.php-inline
+  match:
+    command: php
+    args_regex: ^\s*((-[cdz]\s+\S+|-\S+)\s+)*?(-[rBRE](\s|["']|$)|<<)
+    globs: ["-r *", "-B *", "-R *", "-E *"]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Inline PHP (-r, and -B/-R/-E per-line code). `php artisan` and `php -f file.php` do not match.
+- id: interpreters-shell.expect-credential-prompt
+  match:
+    command: expect
+    args_regex: (?i)(spawn\s+(\S*/)?(sudo|su|doas|ssh|scp|sftp|passwd)(\s|$)|assword)
+    globs: ['*spawn sudo*', '*spawn su *', '*spawn ssh*', '*spawn doas*', '*assword*']
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    Types a password into an ssh, sudo or su prompt unattended. Strict asks.
+- id: interpreters-shell.awk-exec
+  match:
+    command_any: [awk, gawk, mawk, nawk]
+    args_regex: system\s*\(|\|\s*getline|\|\s*"|\|&
+    globs: ["*system(*", "*| getline*"]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    awk can run shell commands from inside its program, a known way to hide them from command rules. Text
+    processing never needs it.
+- id: interpreters-shell.python-http-server
+  match:
+    command_any: [python3 -m http.server, python -m http.server]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Binds every interface by default and serves the working tree, .env included, to the network. RE2 cannot
+    exempt --bind 127.0.0.1, so every form asks.
+- id: interpreters-shell.python-inline-risky
+  match:
+    command_any: [python3, python]
+    args_regex: >-
+      (?s)^\s*((-[WX]\s+\S+|-\S+)\s+)*?(-[bBdEhiIOPqRsSuvx]*c(\s|["'])|<<).*(subprocess|os\.system|socket|base64|\.ssh/|\.aws/)
+    keywords: [subprocess, os.system, socket, base64, .ssh/, .aws/]
+    globs: ["-c *subprocess*", "* -c *subprocess*", "-c *socket*", "* -c *socket*"]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Inline Python that spawns a shell, opens a socket, decodes base64 or touches ~/.ssh or ~/.aws is the
+    reverse-shell and exfil shape. The keyword set is tiny on purpose, a speed bump against accidents
+    and naive injection, not a wall.
+- id: interpreters-shell.node-inline-risky
+  match:
+    command: node
+    args_regex: >-
+      (?s)^\s*(((-r|--require|--import|--loader|--experimental-loader|--env-file|-C|--conditions)\s+\S+|-\S+)\s+)*?((-e|-p|-pe|--eval|--print)(\s|=|["'])|<<).*(child_process|net\.(connect|Socket)|base64|\.ssh/|\.aws/)
+    keywords: [child_process, net.connect, net.Socket, base64, .ssh/, .aws/]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Inline JavaScript that spawns processes, opens raw sockets, decodes base64 or touches ~/.ssh or ~/.aws.
+    A tiny keyword set, a speed bump only. `node -e "console.log(process.version)"` stays open.
+- id: interpreters-shell.perl-inline-risky
+  match:
+    command: perl
+    args_regex: >-
+      (?s)^\s*((-[IMmx]\s+\S+|-\S+)\s+)*?(-[0-9aFlnpsuwWX]*[eE](\s|["'])|<<).*(Socket|system\s*\(|\bexec\b|base64|\.ssh/|\.aws/)|(^|\s)-M(IO::)?Socket
+    keywords: [Socket, system(, exec, base64, .ssh/, .aws/]
+    globs: ["*Socket*", "*-e*system*", "*-e*exec*", "*-e*base64*"]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    `perl -e 'use Socket; ... exec "/bin/sh"'` is the textbook reverse shell. Text edits (perl -pi -e
+    's/a/b/') stay open.
+- id: interpreters-shell.registry-fetch-and-run
+  match:
+    command_any: [pnpm dlx, pnpx, yarn dlx, bunx, bun x]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Downloads a registry package and runs it at once, so a hallucinated or typosquatted name executes
+    with no install review.
+- id: interpreters-shell.python-registry-fetch-and-run
+  match:
+    command_any: [uvx, uv tool run, pipx run]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    The Python form of registry fetch-and-run: a hallucinated or typosquatted package name executes
+    with no install review.
+- id: interpreters-shell.npx-remote-spec
+  match:
+    command: npx
+    args_regex: ^\s*((-\S+)\s+)*?((-p|--package)(\s|=)|(@[\w.-]+/)?[\w.-]+@\S|file:)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    An explicit package spec always downloads and runs registry code (`npx some-tool@latest`), the slopsquatting
+    path. `npx tsc` does not match.
+- id: interpreters-shell.npx-url-or-git
+  match:
+    command_any: [npx, npm exec]
+    args_regex: >-
+      ^\s*((-\S+)\s+)*?((-p|--package)(\s+|=))?["']?(https?:|git\+|git:|github:|gitlab:|[A-Za-z0-9][\w.-]*/[\w.-]+(#\S*)?(["']|\s|$))
+    globs: ["*://*", "*github:*", "*gitlab:*", "*git+*"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Runs code fetched from a URL or git repo, not a registry; tiered like npm install from git.
+- id: interpreters-shell.npx-auto-install
+  match:
+    command_any: [npx, npm exec]
+    args_any: [-y, --yes]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    --yes installs whatever package the name resolves to without a prompt, the form an agent uses to run a
+    tool the project does not have.
+- id: interpreters-shell.npx-any
+  match:
+    command_any: [npx, npm exec]
+  decision:
+    lenient: none
+    balanced: none
+    strict: ask
+  scope: no-classifier
+  platforms: [all]
+  why: >-
+    Without a TTY, npx installs a missing package without asking, so any name can fetch and run registry
+    code. Also covers npx -c inline shell.
+- id: interpreters-shell.deno-x
+  match:
+    command: deno x
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Fetches and runs a binary from npm or jsr, like npx; tiered like a registry fetch-and-run.
+- id: interpreters-shell.deno-run-remote
+  match:
+    command: deno run
+    args_regex: '(^|\s)["'']?(npm|jsr):'
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Runs a registry module (npm:, jsr:), often with -A; tiered like a registry install. `deno run main.ts`
+    does not match.
+- id: interpreters-shell.deno-run-url
+  match:
+    command: deno run
+    args_regex: '(^|\s)["'']?https?:'
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Runs a script straight from a URL, often with -A; the same fetch-and-run as curl | sh.
+- id: interpreters-shell.uv-run-remote
+  match:
+    command: uv run
+    args_regex: (^|\s)["']?https?://
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: '`uv run https://.../script.py` runs a remote script. `uv run pytest` does not match.'
+- id: interpreters-shell.systemd-run
+  match:
+    command: systemd-run
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [linux]
+  why: >-
+    Hands a command to systemd, outside the agent's process tree and sandbox, and can schedule it (--on-calendar)
+    for persistence.

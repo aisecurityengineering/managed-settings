@@ -1,0 +1,5 @@
+{
+  "WorkspaceTrustEnabled": true,
+  "AllowedExtensions": "{\"anysphere\": true}",
+  "UpdateMode": "default"
+}

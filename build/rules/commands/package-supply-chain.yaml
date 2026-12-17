@@ -1,0 +1,566 @@
+family: package-supply-chain
+summary: >-
+  Supply-chain entry and exit points where anyone can publish under any name: pulling a NEW third-party
+  package (typosquat, slopsquat, malicious install scripts), a tool installed onto the user's PATH, code
+  fetched straight from a git repo or URL (no registry scanning or takedown), a redirected package source
+  (dependency confusion), an IDE extension, and PUBLISHING (pushes code to every consumer; how package
+  worms spread). Restoring from the project's manifest or lockfile (npm ci, npm install with no package,
+  pnpm install, yarn install, bun install, pip install -r, pip install -e ., poetry install, uv sync,
+  bundle install, composer install, go mod download, cargo build) matches no rule. Installs from maintainer-reviewed
+  distro repos (apt, dnf, pacman, apk, brew core, MacPorts) get no rule either; adding a third-party source
+  does. Lenient keeps only fetch-and-run (git/URL installs, tap formulas, arbitrary mise backends, IDE
+  extensions), publishing, registry token and owner grants, and the one deny. Adding a registry package,
+  new package sources and registry redirection ask from balanced. Renderer notes: (1) args_regex is applied
+  to the rest of the command line after `command`, trimmed, and per simple command after the renderer
+  splits on &&, ||, ;, | . (2) The pip rules list pip, pip3, python -m pip, python3 -m pip and uv pip;
+  a renderer should also emit pipX.Y, pythonX.Y -m pip and Windows `py -m pip` with the same args_regex.
+  (3) Global options before the subcommand (`pnpm -r publish`, `pnpm --filter web add x`, `npm --prefix
+  app install x`, `yarn workspaces foreach npm publish`) defeat the subcommand-anchored regexes.
+  (4) Running a package without installing it (npx, pnpm dlx, yarn dlx, bunx, uvx, pipx run) belongs to
+  interpreters-shell; docker pull/run, helm and krew belong to kubernetes-containers; `gh extension install`
+  belongs to forges; credential files (~/.npmrc, ~/.pypirc, ~/.cargo/credentials) belong to sensitive-files.
+rules:
+- id: package-supply-chain.npm-add
+  match:
+    command: npm
+    args_regex: >-
+      ^\s*(add|i|in|ins|inst|insta|instal|install|isnt|isnta|isntal|isntall)\s(.*\s)?([^-\s&|;<>0-9'"]|['"][^-\s]|[0-9][^\s>&]*(\s|$)|--registry(=|\s))
+    globs: ['install *', 'i *', 'add *', 'in *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Adds a new (possibly hallucinated or typosquatted) package and runs its install scripts; covers -g
+    globals too.
+- id: package-supply-chain.pnpm-add
+  match:
+    command: pnpm
+    args_regex: >-
+      ^\s*(add\s(.*\s)?([^-\s&|;<>0-9]|[0-9][^\s>&]*(\s|$))|(install|i)\s+['"]?[@A-Za-z0-9]|(add|install|i)\s(.*\s)?--registry(=|\s))
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Adds a new package and runs its install scripts (pnpm add -g installs a global tool).
+- id: package-supply-chain.yarn-add
+  match:
+    command: yarn
+    args_regex: ^\s*((global|workspace\s+\S+)\s+)?add\s+\S
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Adds a new package to a project, a workspace or (yarn 1) the global tool set.
+- id: package-supply-chain.bun-add
+  match:
+    command: bun
+    args_regex: ^\s*((add|a)\s(.*\s)?([^-\s&|;<>0-9]|[0-9][^\s>&]*(\s|$))|(install|i)\s+['"]?[@A-Za-z0-9])
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Adds a new package (bun add -g installs a global tool).
+- id: package-supply-chain.npm-install-from-git-or-url
+  match:
+    command: npm
+    args_regex: >-
+      ^\s*(add|i|in|ins|inst|insta|instal|install|isnt|isnta|isntal|isntall)\s(.*\s)?['"]?([\w.-]+@)?(git\+[a-z]+://|git://|git@[\w.-]+:|(github|gitlab|bitbucket|gist):|[a-z]+://\S*\.(tgz|tar\.gz)(['"#]|\s|$)|[A-Za-z0-9][\w.-]*/[\w.-]+(#\S*)?(['"]|\s|$))
+    globs: ['install *github:*', 'i *github:*', 'install *git+*', 'i *git+*', 'install *git@*', 'i *git@*', 'install *://*.tgz*', 'i *://*.tgz*']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Code from an arbitrary repo or URL with no registry scanning or takedown; the classic injected 'install
+    github:attacker/helper'.
+- id: package-supply-chain.pnpm-install-from-git-or-url
+  match:
+    command: pnpm
+    args_regex: >-
+      ^\s*(add|install|i)\s(.*\s)?['"]?([\w.-]+@)?(git\+[a-z]+://|git://|git@[\w.-]+:|(github|gitlab|bitbucket|gist):|[a-z]+://\S*\.(tgz|tar\.gz)(['"#]|\s|$)|[A-Za-z0-9][\w.-]*/[\w.-]+(#\S*)?(['"]|\s|$))
+    globs: ['add *github:*', 'add *git+*', 'add *git@*', 'add *://*.tgz*', 'install *github:*', 'i *github:*', 'install *git+*', 'i *git+*']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Same as the npm rule; pnpm accepts the same git, shorthand and tarball specs.
+- id: package-supply-chain.yarn-install-from-git-or-url
+  match:
+    command: yarn
+    args_regex: >-
+      ^\s*((global|workspace\s+\S+)\s+)?add\s(.*\s)?['"]?([\w.-]+@)?(git\+[a-z]+://|git://|git@[\w.-]+:|(github|gitlab|bitbucket|gist):|[a-z]+://\S*\.(tgz|tar\.gz)(['"#]|\s|$)|[A-Za-z0-9][\w.-]*/[\w.-]+(#\S*)?(['"]|\s|$))
+    globs: ['add *github:*', 'add *git+*', 'add *git@*', 'add *git://*', 'add *://*.tgz*', 'add *://*.tar.gz*', 'global add *github:*', 'global add *git+*']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Same as the npm rule for yarn add.
+- id: package-supply-chain.bun-install-from-git-or-url
+  match:
+    command: bun
+    args_regex: >-
+      ^\s*(add|a|install|i)\s(.*\s)?['"]?([\w.-]+@)?(git\+[a-z]+://|git://|git@[\w.-]+:|(github|gitlab|bitbucket|gist):|[a-z]+://\S*\.(tgz|tar\.gz)(['"#]|\s|$)|[A-Za-z0-9][\w.-]*/[\w.-]+(#\S*)?(['"]|\s|$))
+    globs: ['add *github:*', 'add *git+*', 'add *git@*', 'add *://*.tgz*']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Same as the npm rule; bun add documents git@, github:, git+https/ssh and URL tarball specs.
+- id: package-supply-chain.pip-install-package
+  match:
+    command_any: [pip install, pip3 install, python -m pip install, python3 -m pip install, uv pip install]
+    args_regex: >-
+      ^\s*((-[rcetif]|--requirement|--constraint|--editable|--target|--prefix|--root|--src|--index-url|--extra-index-url|--find-links|--trusted-host|--platform|--python-version|--implementation|--abi|--cache-dir|--log|--report|--upgrade-strategy|--progress-bar|--only-binary|--no-binary|--python)(\s+|=)\S+\s+|-[UqvIV]+\s+|--[A-Za-z][\w-]*(=\S+)?\s+)*['"]?[A-Za-z0-9]|(^|\s)(-i|--index-url|--extra-index-url|--trusted-host)(\s|=)
+  glob_unrendered: a named package cannot be told from flags or -r in a glob, and five pip spellings exceed the budget
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Installs a named package (typosquat or hallucinated name, setup code runs) or switches package index.
+- id: package-supply-chain.pip-install-from-vcs-or-url
+  match:
+    command_any: [pip install, pip3 install, python -m pip install, python3 -m pip install]
+    args_regex: >-
+      (^|[\s'"@])(git|hg|svn|bzr)\+[a-z]+://|(https?|ftp)://\S+\.(whl|tar\.gz|tgz|tar\.bz2|zip)(['"#]|\s|$)|@\s*(https?|file)://
+    globs: ['*git+*']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Code straight from a repo or URL; no index scanning or takedown, and build backends run on install.
+- id: package-supply-chain.uv-install-from-vcs-or-url
+  match:
+    command: uv
+    args_regex: >-
+      ^\s*(add|pip\s+install|tool\s+install)\s(.*\s)?(['"@]?(git|hg|svn|bzr)\+[a-z]+://|(https?|ftp)://\S+\.(whl|tar\.gz|tgz|tar\.bz2|zip)(['"#]|\s|$)|@\s*(https?|file)://|--git(\s|=))
+    globs: ['add *git+*', 'add *--git*', 'pip install *git+*', 'tool install *git+*']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Same as pip-install-from-vcs-or-url, for uv add, uv pip install and uv tool install (uv add also takes
+    --git).
+- id: package-supply-chain.python-project-add
+  match:
+    command_any: [uv add, poetry add]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Adds a new PyPI dependency to pyproject.toml and the lockfile. uv sync / poetry install stay open.
+- id: package-supply-chain.conda-install
+  match:
+    command: conda install
+    aliases: [mamba]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Adds packages outside any lockfile, from any anaconda.org channel (-c) if asked. conda env create/update
+    -f stay open.
+- id: package-supply-chain.python-tool-install
+  match:
+    command_any: [pipx install, uv tool install]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Puts a PyPI package's executables on PATH for every later session; a typosquat here shadows real tools.
+- id: package-supply-chain.cargo-add-install
+  match:
+    command_any: [cargo add, cargo install]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Adds a crate whose build.rs runs on the next build, or builds one into ~/.cargo/bin. cargo build/fetch
+    stay open.
+- id: package-supply-chain.cargo-from-git
+  match:
+    command: cargo
+    args_regex: ^\s*(add|install)\s(.*\s)?--git(\s|=)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Crate straight from a git repo, bypassing crates.io.
+- id: package-supply-chain.go-get
+  match:
+    command: go get
+    args_regex: (^|\s)['"]?[A-Za-z0-9]
+    globs: ['*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Adds or upgrades a module fetched from any VCS host (go get -tool also adds a tool). go mod download/tidy
+    stay open.
+- id: package-supply-chain.go-install-remote
+  match:
+    command: go install
+    args_regex: (^|\s)['"]?[^-\s'"]\S*@\S+
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Downloads, builds and puts a remote module's binary in GOBIN.
+- id: package-supply-chain.ruby-gem-add
+  match:
+    command_any: [gem install, bundle add]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Installs a gem (native-extension build, often executables on PATH) or adds one to the Gemfile. bundle
+    install stays open.
+- id: package-supply-chain.luarocks-install
+  match:
+    command: luarocks install
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    LuaRocks is an open-upload registry like RubyGems; a human glance at the name is the typosquat control.
+- id: package-supply-chain.composer-require
+  match:
+    command: composer
+    args_regex: ^\s*(global\s+)?(req|requ|requi|requir|require)(\s|$)
+    globs: ['require *', 'req *', 'global require *', 'global req *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Adds a new package (composer global require installs a global tool). composer install stays open.
+- id: package-supply-chain.dotnet-add-package
+  match:
+    command: dotnet
+    args_regex: ^\s*(add\s+(\S+\s+)?package|package\s+add)(\s|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Adds a new NuGet dependency. dotnet restore stays open.
+- id: package-supply-chain.dotnet-tool-install
+  match:
+    command: dotnet tool install
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Installs a NuGet-hosted tool globally (-g) or into the tool manifest. dotnet tool restore stays open.
+- id: package-supply-chain.windows-package-install
+  match:
+    command_any: [choco install, winget install]
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: Community-submitted package whose installer runs machine-wide, usually elevated.
+- id: package-supply-chain.brew-tap
+  match:
+    command: brew tap
+    args_regex: (^|\s)[^-\s]
+    globs: ['*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [macos, linux]
+  why: >-
+    Trusts a third-party formula repo whose Ruby runs on every install from it. Bare `brew tap` (list)
+    stays open.
+- id: package-supply-chain.brew-install-from-tap
+  match:
+    command: brew install
+    args_regex: (^|\s)['"]?[\w.-]+/[\w.-]+/[\w.@+-]+
+    globs: ['*/*/*']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [macos, linux]
+  why: user/tap/formula taps a third-party repo and runs its formula in one step.
+- id: package-supply-chain.scoop-bucket-add
+  match:
+    command: scoop bucket add
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: Trusts a third-party manifest repo (scoop's tap equivalent).
+- id: package-supply-chain.add-apt-repository
+  match:
+    command: add-apt-repository
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [linux]
+  why: >-
+    Adds a PPA or third-party apt source and its signing key, trusted system-wide for every later apt
+    install.
+- id: package-supply-chain.asdf-plugin-add
+  match:
+    command: asdf
+    args_regex: ^\s*plugin(\s+|-)add(\s|$)
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: Clones a plugin repo (any git URL) whose shell scripts run on every later asdf install.
+- id: package-supply-chain.mise-plugin-install
+  match:
+    command: mise
+    args_regex: ^\s*plugins?\s+(install|i|add|a|link|ln)(\s|$)
+    globs: ['plugins install *', 'plugin install *', 'plugins add *', 'plugin add *']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Same as asdf plugin add for mise (install, i, a, add, link, ln).
+- id: package-supply-chain.mise-arbitrary-backend
+  match:
+    command: mise
+    args_regex: >-
+      ^\s*(use|u|install|i|exec|x)\s(.*\s)?['"]?(ubi|github|gitlab|forgejo|http|s3|vfox|asdf|spm):
+    globs: ['use *github:*', 'use *ubi:*', 'install *github:*', 'x *github:*']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Downloads and runs a binary from any GitHub/GitLab/Forgejo repo, URL or bucket. ubi is no longer a
+    current backend and is kept only for older mise.
+- id: package-supply-chain.vscode-install-extension
+  match:
+    command: code
+    aliases: [code-insiders, codium]
+    args_any: [--install-extension]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Persistent code that runs with full user rights in every workspace; marketplace or local .vsix.
+- id: package-supply-chain.npm-config-set-registry
+  match:
+    command: npm
+    args_regex: >-
+      ^\s*((config|c)\s+set|set)\s(.*\s)?['"]?(@[\w.-]+:)?(registry|strict-ssl|ignore-scripts|script-shell)(\s|=)
+    globs: ['config set *registry*', 'config set *strict-ssl*', 'config set *ignore-scripts*', 'config set *script-shell*', 'set *registry*', 'set *strict-ssl*', 'set *ignore-scripts*', 'set *script-shell*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Points installs (or one @scope) at another registry, turns off TLS checks, re-enables install scripts
+    or swaps the script shell.
+- id: package-supply-chain.pnpm-config-set-registry
+  match:
+    command: pnpm
+    args_regex: >-
+      ^\s*(config|c)\s+set\s(.*\s)?['"]?(@[\w.-]+:)?(registry|strict-ssl|ignore-scripts|script-shell)(\s|=)
+    globs: ['config set *registry*', 'config set *strict-ssl*', 'config set *ignore-scripts*', 'config set *script-shell*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Same as the npm rule.
+- id: package-supply-chain.yarn-config-set-registry
+  match:
+    command: yarn
+    args_regex: >-
+      ^\s*config\s+set\s(.*\s)?['"]?(registry|strict-ssl|npmRegistryServer|npmScopes|npmPublishRegistry|enableStrictSsl|unsafeHttpWhitelist|enableScripts)\b
+    globs: ['config set *registry*', 'config set *Registry*', 'config set *strict-ssl*', 'config set *StrictSsl*', 'config set *npmScopes*', 'config set *unsafeHttpWhitelist*', 'config set *enableScripts*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Same as the npm rule, for yarn's registry, scope, TLS and script settings.
+- id: package-supply-chain.pip-config-set-index
+  match:
+    command: pip config set
+    args_regex: ^\s*['"]?[\w-]+\.(index-url|extra-index-url|trusted-host|find-links)(\s|=)
+    globs: ['*index-url*', '*trusted-host*', '*find-links*']
+  decision:
+    lenient: none
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Persists an extra or replacement index (dependency confusion) or a TLS-exempt host for every later
+    pip install.
+- id: package-supply-chain.yarn-config-no-redacted
+  match:
+    command: yarn config
+    args_any: [--no-redacted]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: >-
+    Prints registry auth tokens (npmAuthToken and per-scope tokens) in plain text; yarn redacts them unless
+    asked not to.
+- id: package-supply-chain.npm-token-create
+  match:
+    command: npm token create
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: deny
+  scope: core
+  platforms: [all]
+  why: Mints a new publish-capable npm token and prints it; the stolen-token-to-worm path.
+- id: package-supply-chain.npm-owner-add
+  match:
+    command: npm owner add
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: Grants another account publish rights on a package.
+- id: package-supply-chain.publish
+  match:
+    command_any: [npm publish, pnpm publish, bun publish, cargo publish, gem push]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Publishes a version to a public registry; npm, crates.io and RubyGems versions cannot be reused or
+    truly deleted.
+- id: package-supply-chain.python-publish
+  match:
+    command_any: [twine upload, python -m twine upload, uv publish, poetry publish]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Publishes a version to PyPI, where a release filename cannot be reused; split from the publish rule
+    to keep each glob harness within its per-rule pattern budget.
+- id: package-supply-chain.nuget-push
+  match:
+    command: dotnet nuget push
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Publishes a version to nuget.org, which cannot be reused or truly deleted; split from the publish
+    rule to keep each glob harness within its per-rule pattern budget.
+- id: package-supply-chain.yarn-publish
+  match:
+    command: yarn
+    args_regex: ^\s*(npm\s+)?publish(\s|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: yarn 1 `yarn publish` and Berry `yarn npm publish`.
+- id: package-supply-chain.npm-unpublish
+  match:
+    command: npm unpublish
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Removes a published version that downstream builds depend on; the version can never be reused and
+    the name can be squatted.

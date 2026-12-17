@@ -1,0 +1,19 @@
+{
+  "networkPolicy": {
+    "deny": [
+      "*.0x0.st",
+      "*.file.io",
+      "*.paste.ee",
+      "*.requestbin.net",
+      "*.transfer.sh",
+      "*.webhook.site",
+      "0x0.st",
+      "file.io",
+      "paste.ee",
+      "requestbin.net",
+      "transfer.sh",
+      "webhook.site"
+    ]
+  },
+  "readBoundary": "workspace"
+}

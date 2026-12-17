@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/google-gemini/gemini-cli/main/schemas/settings.schema.json",
+  "security": {
+    "disableYoloMode": true,
+    "folderTrust": {
+      "enabled": true
+    }
+  },
+  "general": {
+    "enableAutoUpdate": true,
+    "enableAutoUpdateNotification": true
+  }
+}

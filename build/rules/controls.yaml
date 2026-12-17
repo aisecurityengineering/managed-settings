@@ -1,0 +1,2866 @@
+# Harness-neutral controls: every setting except command, path and domain rules (see commands/).
+#
+# Per control, per harness:
+#   support  native | admin-console | user-level-only | built-in | not-supported
+#   set      tier -> {key path: value}. The exact keys a renderer writes; a tier that is absent
+#            writes nothing. Paths are dotted; quote a segment that holds dots or "@" as ["..."].
+#            Where a harness writes several files, prefix the path with the file name and ":".
+#            A list value is merged (union) with any list the renderer already built at that path.
+#   key, values  Plain-language description of the key and per-tier values, for harnesses whose
+#            renderer has not been written yet. A renderer replaces them with "set" when it lands.
+#   label    tier -> plain-language value for the README tiers table, where the control's own
+#            tier text does not fit this harness.
+#   readme   A documented key the files deliberately leave unset or show only as a README snippet.
+#   superseded  tier -> keys that tier may drop although a looser tier writes them, because a stricter
+#            key in the same control makes them moot (the monotonic check allows exactly these).
+#   since    Client version the key first appeared in (key support only, never a version floor).
+#   notes    Support notes for the harness README.
+#
+# Values are never less secure than the vendor default, and a key is left out when it would only
+# restate the default (a secure value may still be locked against user override).
+# A control writes a key only for a concrete security effect (execution, file access, network or exfil,
+# privilege, approval bypass, plugin or MCP supply chain, credential exposure) or to stop vendor training
+# or transcript sharing beyond inference. Housekeeping, telemetry and feature toggles are never set.
+tiers:
+- lenient
+- balanced
+- strict
+harnesses:
+- claude-code
+- codex
+- gemini-cli
+- github-copilot
+- kiro
+- factory-droid
+- opencode
+- cursor
+- grok-build
+harness_profiles:
+  claude-code:
+    org_file: managed-settings.json (+ managed-settings.d/ drop-ins, MDM plist/HKLM, server-managed)
+    user_override: no for managed keys; users can add allow rules, excludedCommands, MCP servers
+    notes: >-
+      Claude Code sessions inside Claude Desktop (Code tab and local Cowork tasks) read Claude Code's
+      managed-settings.json; the claude-code README carries this note (Claude Desktop is not a separate
+      harness). Server-managed Claude Code settings reach Code-tab local sessions but never Cowork.
+  codex:
+    org_file: requirements.toml (enforced) + config.toml (defaults only)
+    user_override: 'requirements: no; config.toml: yes'
+  gemini-cli:
+    org_file: system settings.json + policies/*.toml (admin tier)
+    user_override: 'REPLACE keys: no; env vars and flags beat sandbox/telemetry settings'
+  github-copilot:
+    org_file: >-
+      managed-settings.json (plane A) + vscode/policy.json device policies (plane B); dashboard (plane
+      C)
+    user_override: no for managed keys; allow lists intersect
+  kiro:
+    org_file: managed-settings.json (device) + Enterprise Management KGL (server, admin console)
+    user_override: no (admin scope)
+  factory-droid:
+    org_file: system settings.json (+ Enterprise Controls dashboard)
+    user_override: hard controls locked; session defaults are not
+  opencode:
+    org_file: system opencode.jsonc (policies = hard; permissions/settings = soft)
+    user_override: 'policies: no; permissions: yes (agent-level rules override)'
+  cursor:
+    org_file: >-
+      NONE org-enforced: user-level files only (cli-config.json, permissions.json, sandbox.json, policy.json);
+      enforcement lives in the Teams/Enterprise dashboard
+    user_override: yes for every file
+    notes: >-
+      The Cursor README states up front that every file is user-level only, not org-enforced. policy.json
+      device policies can be MDM-enforced on macOS and Windows; the README tells admins so, but the baselines
+      do not enforce it.
+  grok-build:
+    org_file: /etc/grok/requirements.toml (enforced) + managed_config.toml (defaults only); macOS MDM ai.x.grok
+    user_override: 'requirements: no (permission rules merge, deny > ask > allow); managed_config: yes'
+categories:
+  autonomy: Autonomy and approvals
+  trust: Repository trust
+  sandbox: Sandbox and secret isolation
+  web: Web tools (non-list controls)
+  mcp: MCP and connectors
+  extensibility: Plugins, hooks, skills, extensions
+  integrity: Enforcement integrity
+  privacy: Privacy and data handling
+  remote: Remote, browser and unattended features
+  identity: Identity and providers
+  updates: Updates and versions
+controls:
+- id: C-01
+  name: Full bypass / yolo mode disabled
+  category: autonomy
+  intent: No mode, flag or toggle may skip every approval and every rule at once.
+  tiers:
+    lenient: disabled (locked)
+    balanced: disabled (locked)
+    strict: disabled (locked)
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        lenient:
+          permissions.disableBypassPermissionsMode: disable
+        balanced:
+          permissions.disableBypassPermissionsMode: disable
+        strict:
+          permissions.disableBypassPermissionsMode: disable
+      since: 2.1.223
+      notes: Also ignores defaultMode bypassPermissions and subagent bypass.
+    codex:
+      support: native
+      set:
+        lenient:
+          allowed_permission_profiles: {":read-only": true, ":workspace": true, "baseline-workspace-network": true}
+        balanced:
+          allowed_permission_profiles: {":read-only": true, ":workspace": true, "baseline-workspace-network": true}
+        strict:
+          allowed_permission_profiles: {":read-only": true, ":workspace": true, "baseline-workspace-network": true}
+      label:
+        lenient: full access, --yolo and danger-full-access fall back to the workspace sandbox
+        balanced: full access, --yolo and danger-full-access fall back to the workspace sandbox
+        strict: full access, --yolo and danger-full-access fall back to the workspace sandbox
+      since: 0.138.0 (permission profiles)
+      notes: >-
+        The profile allowlist is complete: user-defined profiles (and with them any user way to give commands
+        network) and :danger-full-access are refused, and the client falls back to an allowed profile. An
+        explicit :workspace also ignores the legacy [sandbox_workspace_write] network_access. The managed
+        baseline-workspace-network profile (C-11) is the allowed way to give commands network. Any deny_read
+        entry also rejects full access. --yolo no longer switches web search to live.
+    gemini-cli:
+      support: native
+      set:
+        lenient:
+          security.disableYoloMode: true
+        balanced:
+          security.disableYoloMode: true
+        strict:
+          security.disableYoloMode: true
+      notes: Admin policy deny and ask rules still apply in YOLO. --approval-mode=yolo becomes a fatal error.
+    github-copilot:
+      support: native
+      set:
+        lenient:
+          permissions.disableBypassPermissionsMode: disable
+          policy.json:ChatToolsAutoApprove: false
+        balanced:
+          permissions.disableBypassPermissionsMode: disable
+          policy.json:ChatToolsAutoApprove: false
+        strict:
+          permissions.disableBypassPermissionsMode: disable
+          policy.json:ChatToolsAutoApprove: false
+      notes: Kills --yolo, --allow-all*, /yolo, VS Code 'Allow all', app 'Approve all'.
+    kiro:
+      support: not-supported
+      notes: >-
+        No key disables --trust-all-tools, /tools trust-all or Autopilot; admin deny rules still apply
+        under them. Agent-launched trust-all is caught by the command list.
+    factory-droid:
+      support: not-supported
+      notes: >-
+        No setting disables --skip-permissions-unsafe; block rules survive it.
+    opencode:
+      support: not-supported
+      notes: >-
+        No key disables --auto / --yolo / --dangerously-skip-permissions; only deny rules and policies
+        survive.
+    cursor:
+      support: admin-console
+      key: Run Mode policy
+      values:
+        lenient: Run Everything removed
+        balanced: Run Everything removed
+        strict: Run Everything removed
+      notes: >-
+        No file can disable Run Everything or --force/--yolo; permissions.deny still applies under them.
+        Pushing the tier file over the user's cli-config.json also drops a stale approvalMode 'unrestricted'.
+    grok-build:
+      support: native
+      set:
+        lenient:
+          ui.disable_bypass_permissions_mode: true
+        balanced:
+          ui.disable_bypass_permissions_mode: true
+        strict:
+          ui.disable_bypass_permissions_mode: true
+      label:
+        lenient: "always-approve (--yolo, --always-approve, /always-approve) locked off"
+        balanced: "always-approve (--yolo, --always-approve, /always-approve) locked off"
+        strict: "always-approve (--yolo, --always-approve, /always-approve) locked off"
+      notes: Read only from requirements.toml or MDM; ignored in user and managed_config files.
+- id: C-02
+  name: Classifier / model-approved actions
+  category: autonomy
+  intent: >-
+    An LLM reviewer may approve routine actions in every tier, but an org ask rule must still reach a
+    human.
+  tiers:
+    lenient: allowed (vendor default)
+    balanced: allowed
+    strict: >-
+      allowed; every shell command goes to the classifier; the classifier never answers an org ask rule
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        strict:
+          autoMode.classifyAllShell: true
+      since: 2.1.193
+      notes: >-
+        Auto mode is the built-in start mode since 2.1.283. Ask rules still prompt a human in auto mode,
+        which is why auto stays on in every tier.
+    codex:
+      support: native
+      set:
+        strict:
+          allowed_approvals_reviewers: [user]
+      label:
+        strict: only a person answers approval prompts; Auto-review cannot answer them
+      notes: Auto-review answers approval requests, including prompt rules, so strict limits reviewers to the user.
+    gemini-cli:
+      support: not-supported
+      notes: >-
+        No classifier approval mode (security.enableConseca is an experimental policy generator, left
+        unset).
+    github-copilot:
+      support: native
+      set:
+        strict:
+          permissions.disableAssistedPermissionsMode: true
+      label:
+        strict: the assisted LLM reviewer can no longer answer an org ask rule; every ask reaches a human
+      since: CLI 1.0.115 (managed-only)
+      notes: In the CLI the assisted reviewer can answer managed ask rules for shell, read, write and URL requests.
+    kiro:
+      support: not-supported
+      notes: >-
+        No key in managed-settings.json or KGL. 'Approve for me' only decides what no rule settles, so it
+        never overrides an admin ask.
+    factory-droid:
+      support: not-supported
+      notes: Auto-run is decided by model-assigned risk levels; the cap is C-04 (maxAutonomyLevel).
+    opencode:
+      support: not-supported
+      notes: No classifier.
+    cursor:
+      support: user-level-only
+      set: {}
+      readme: approvalMode
+      notes: >-
+        Not written: the CLI's built-in default is already allowlist (unlisted commands prompt or run
+        sandboxed), so writing it would only restate the default. Admin console: Run Mode policy.
+    grok-build:
+      support: native
+      readme: auto_mode.enabled
+      notes: Auto mode stays at the vendor default. It is not treated as a command classifier, so no-classifier rules are kept.
+- id: C-03
+  name: Default approval mode at session start
+  category: autonomy
+  intent: >-
+    The start mode is never pinned: every approval rule applies in every mode, so the vendor default
+    start mode stays.
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: vendor default
+  harnesses:
+    claude-code:
+      support: native
+      set: {}
+      readme: permissions.defaultMode
+      notes: >-
+        Left at the vendor default (auto mode) in every tier; ask rules still prompt a human in
+        auto mode.
+    codex:
+      support: native
+      key: 'config.toml (default, not enforced): approval_policy; approvals_reviewer'
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+      notes: Restating on-request / user would only repeat the default.
+    gemini-cli:
+      support: native
+      readme: general.defaultApprovalMode
+      notes: --approval-mode overrides it per session.
+    github-copilot:
+      support: native
+      set: {}
+      readme: permissions.defaultMode
+      notes: Default only; beats the CLI user's defaultPermissionMode.
+    kiro:
+      support: not-supported
+      notes: No start-mode key.
+    factory-droid:
+      support: native
+      set: {}
+      readme: sessionDefaultSettings.{interactionMode,autonomyLevel}
+      notes: Session default; users can raise it up to the C-04 ceiling.
+    opencode:
+      support: native
+      set: {}
+      notes: Picks the primary agent, not an approval mode; users pick another agent per session.
+    cursor:
+      support: user-level-only
+      key: 'cli-config.json: approvalMode (see C-02)'
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+      notes: Same key as C-02; nothing extra is written here.
+    grok-build:
+      support: native
+      readme: ui.permission_mode, default_auto_mode
+      notes: Left at the vendor default (auto).
+- id: C-04
+  name: Autonomy ceiling (no unattended mode that skips a human)
+  category: autonomy
+  intent: Cap how far a session can raise its own autonomy so that ask rules keep reaching a person.
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: no mode in which ask rules are answered without a human
+  harnesses:
+    claude-code:
+      support: not-supported
+      notes: >-
+        Not needed: ask rules prompt in every mode and dontAsk turns them into denies (the safe direction).
+    codex:
+      support: native
+      readme: allowed_approval_policies
+      notes: >-
+        Not set: "never" (the codex exec default) turns every ask into a block, the safe direction, so
+        refusing it adds nothing over the C-01 profile lock and would break headless codex exec runs.
+    gemini-cli:
+      support: not-supported
+      notes: YOLO is the only unattended mode and C-01 blocks it.
+    github-copilot:
+      support: not-supported
+      notes: >-
+        No managed key disables autopilot; in autopilot, requests that still need approval are denied
+        (safe direction).
+    kiro:
+      support: not-supported
+      notes: No key.
+    factory-droid:
+      support: native
+      set:
+        strict:
+          maxAutonomyLevel: low
+      label:
+        strict: 'capped at Low: edits and low-risk commands run alone, everything else asks'
+      notes: >-
+        Missions need High, so strict makes them unavailable as a side effect of the ceiling (the Missions
+        feature itself stays at vendor default).
+    opencode:
+      support: not-supported
+      notes: --auto answers every ask; no key caps it.
+    cursor:
+      support: admin-console
+      key: Run Mode policy
+      values:
+        lenient: Run Everything removed
+        balanced: Auto-review (+ Allowlist)
+        strict: Allowlist only
+      notes: Enterprise. Files can only set the user's approvalMode (C-02).
+    grok-build:
+      support: native
+      notes: Always-approve is locked off (C-01); ask rules prompt a person in the remaining modes and are refused in headless -p runs.
+- id: C-05
+  name: User allow rules and persistent approvals stay available
+  category: autonomy
+  intent: >-
+    Users may still save 'always allow' choices; org deny and ask rules cannot be overridden by them,
+    so no managed-only rules lock is set.
+  tiers:
+    lenient: allowed
+    balanced: allowed
+    strict: allowed
+  harnesses:
+    claude-code:
+      support: native
+      set: {}
+      readme: allowManagedPermissionRulesOnly
+      notes: 'Left unset in every tier: it removes ''always allow'' entirely.'
+    codex:
+      support: native
+      key: requirements.toml [rules] (merge by restrictiveness; no lock key)
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+    gemini-cli:
+      support: native
+      readme: security.disableAlwaysAllow
+      notes: Admin policy rules outrank every "always allow" choice and user policy file, so nothing is locked.
+    github-copilot:
+      support: native
+      set: {}
+      readme: permissions.allow
+    kiro:
+      support: native
+      key: rules[] (admin deny/ask beat user allows)
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+    factory-droid:
+      support: not-supported
+      notes: No managed-only switch for permission rules exists.
+    opencode:
+      support: not-supported
+      notes: >-
+        'Allow always' saves a project allow that beats a managed ask; no key disables it. Only deny holds.
+    cursor:
+      support: user-level-only
+      key: cli-config.json permissions.allow (user entries kept; deny wins)
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+    grok-build:
+      support: native
+      readme: ui.remember_tool_approvals
+      notes: Left at the default; org deny and ask rules outrank any user allow.
+- id: C-06
+  name: Repository / folder trust gate
+  category: trust
+  intent: >-
+    An untrusted clone cannot load its own settings, MCP servers, hooks or commands until the user trusts
+    it.
+  tiers:
+    lenient: on (locked where possible)
+    balanced: on (locked where possible)
+    strict: on (locked where possible)
+  harnesses:
+    claude-code:
+      support: built-in
+      key: (built-in trust dialog; no key)
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: vendor default
+      notes: Always on; nothing to set.
+    codex:
+      support: user-level-only
+      key: config.toml projects.<path>.trust_level
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+      notes: No requirements key forces distrust; untrusted projects skip .codex config, hooks, rules.
+    gemini-cli:
+      support: native
+      set:
+        lenient:
+          security.folderTrust.enabled: true
+        balanced:
+          security.folderTrust.enabled: true
+        strict:
+          security.folderTrust.enabled: true
+      notes: On by default; the system file locks it.
+    github-copilot:
+      support: not-supported
+      notes: No managed key.
+    kiro:
+      support: built-in
+      key: (V3 harness is workspace-trust-gated; no key)
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: vendor default
+      notes: Legacy V2 harness is not trust-gated; see C-30.
+    factory-droid:
+      support: not-supported
+      notes: TUI asks for folder trust, droid exec never does; no org setting.
+    opencode:
+      support: not-supported
+      notes: No trust model.
+    cursor:
+      support: user-level-only
+      set:
+        lenient:
+          policy.json:WorkspaceTrustEnabled: true
+        balanced:
+          policy.json:WorkspaceTrustEnabled: true
+        strict:
+          policy.json:WorkspaceTrustEnabled: true
+      notes: >-
+        Device policy; MDM-enforceable on macOS and Windows (README note for admins). Untrusted folders
+        open in Restricted Mode with AI off.
+    grok-build:
+      support: built-in
+      key: (built-in folder trust gates project .grok/config.toml and .claude/settings.json)
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: vendor default
+      notes: No org key forces trust behaviour.
+- id: C-07
+  name: Repo-supplied environment files ignored
+  category: trust
+  intent: A cloned repo's generic .env cannot redirect model traffic or set agent variables.
+  tiers:
+    lenient: vendor default
+    balanced: ignored
+    strict: ignored
+  harnesses:
+    claude-code:
+      support: not-supported
+      notes: No equivalent key.
+    codex:
+      support: not-supported
+      notes: No key; untrusted projects skip project config (CVE-2025-61260 fixed in 0.24.0).
+    gemini-cli:
+      support: native
+      set:
+        balanced:
+          advanced.ignoreLocalEnv: true
+        strict:
+          advanced.ignoreLocalEnv: true
+      notes: A trusted repo's .gemini/.env and ~/.env still load.
+    github-copilot:
+      support: not-supported
+      notes: No key.
+    kiro:
+      support: not-supported
+      notes: No key.
+    factory-droid:
+      support: not-supported
+      notes: No key.
+    opencode:
+      support: not-supported
+      notes: No key.
+    cursor:
+      support: not-supported
+      notes: No key.
+    grok-build:
+      support: not-supported
+      notes: "No such key."
+- id: C-08
+  name: OS sandbox for agent shell commands
+  category: sandbox
+  intent: Contain what a command can read, write and reach, whatever it is spelled like.
+  tiers:
+    lenient: not forced (vendor default)
+    balanced: not forced (vendor default) where turning it on would gate the network
+    strict: on; new network hosts may need approval
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        strict:
+          sandbox.enabled: true
+      label:
+        strict: on; each new network host prompts once, and a blocked command can be retried outside after approval
+      since: 2.1.285 (admin-required semantics)
+      notes: >-
+        Strict only. The sandbox starts with an empty network allowlist: every unlisted host prompts in manual
+        mode and can be blocked in auto and dontAsk, and programs that ignore the proxy (ssh, dig, most database
+        drivers) fail inside it and need the approved unsandboxed retry (C-09). failIfUnavailable is not set, so
+        native Windows, which has no sandbox, keeps working unsandboxed. Lenient and balanced leave it off, so
+        network and WebFetch stay at the vendor default there.
+    codex:
+      support: native
+      notes: >-
+        Codex sandboxes every command once full access is refused (C-01), in every tier. Do not set
+        sandbox_mode in config.toml (it switches to the legacy sandbox).
+    gemini-cli:
+      support: native
+      set:
+        strict:
+          security.toolSandboxing: true
+      label:
+        strict: on; commands start with no network, and each needs an approved Sandbox Expansion Request to reach it
+      notes: >-
+        Strict only. The tool sandbox runs every command with no network (vendor sandbox-default.toml), opened
+        only by a per-command Sandbox Expansion Request, which a headless run cannot answer. No soft fallback: on
+        Linux without bwrap every shell command fails. Lenient and balanced leave it off.
+    github-copilot:
+      support: native
+      set:
+        strict:
+          sandbox.enabled: true
+          sandbox.failIfUnavailable: true
+      label:
+        strict: required; the model and tools stop where the sandbox cannot start
+      since: CLI 1.0.93, VS Code 1.141, app 1.1.26 (older clients are blocked once 'sandbox' is present)
+      notes: 'Strict only. Lenient and balanced write no sandbox key, since any ''sandbox'' object blocks older
+        clients. Strict on Windows needs 11 25H2 + KB5124010 or 26H1 + KB5124006.'
+    kiro:
+      support: admin-console
+      key: Enterprise Management (KGL) setting sandbox.required
+      values:
+        lenient: unset
+        balanced: unset
+        strict: required
+      notes: >-
+        The device file cannot enable the sandbox; users can opt in with ~/.kiro/settings/sandbox.json. The
+        README snippet pairs sandbox.required with sandbox.network_mode default_allowed (C-11).
+    factory-droid:
+      support: native
+      set:
+        strict:
+          sandbox.enabled: true
+      label:
+        strict: on; hosts outside Factory and WorkOS prompt in the TUI and are denied in droid exec
+      since: 0.86.0 (OS sandbox), 1.11.0 (Windows)
+      notes: >-
+        Strict only. The sandbox gates shell commands, FetchUrl and WebSearch to Factory and WorkOS until a host
+        is approved or listed in sandbox.network.allowedDomains. It always fails closed where the OS primitives
+        are missing; there is no soft mode, so lenient and balanced leave it off. sandbox.mode stays at its
+        default, per-command.
+    opencode:
+      support: not-supported
+      notes: No sandbox exists.
+    cursor:
+      support: user-level-only
+      readme: 'sandbox.json: type'
+      notes: >-
+        The vendor default (workspace_readwrite) is not restated; a repo .cursor/sandbox.json takes priority.
+        Admin console: Sandboxing Mode (balanced, strict: enabled).
+    grok-build:
+      support: native
+      set:
+        strict:
+          sandbox.profile: workspace
+      label:
+        strict: "workspace sandbox for shell commands (Landlock on Linux 5.13+, Seatbelt on macOS); network stays open"
+      notes: >-
+        Strict only. The built-in workspace profile keeps child network open. Bubblewrap is needed only for a
+        custom profile with a deny list; if a built-in profile cannot be applied, Grok warns and runs without
+        it (fail_closed covers signed requirements only).
+- id: C-09
+  name: Sandbox escape hatch (unsandboxed retry, session opt-out)
+  category: sandbox
+  intent: >-
+    Running a command outside the sandbox needs a human, or is impossible where the harness has no prompt for it.
+  tiers:
+    lenient: vendor default
+    balanced: vendor default; each escape prompts a human
+    strict: each escape prompts a human, or removed
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        strict:
+          sandbox.autoAllowBashIfSandboxed: false
+          permissions.ask:
+          - Bash(dangerouslyDisableSandbox:true)
+      label:
+        strict: each unsandboxed Bash retry prompts a human; sandbox auto-allow locked off
+      readme: sandbox.allowUnsandboxedCommands
+      notes: >-
+        Strict only, where the sandbox runs (C-08). allowUnsandboxedCommands stays unset (default true) so ssh,
+        dig and database clients still work after an approved retry; the ask rule
+        Bash(dangerouslyDisableSandbox:true) keeps that retry a prompt, since a matching allow rule would approve
+        it. autoAllowBashIfSandboxed defaults to false (true before 2.1.324); strict locks it false so a user
+        file cannot re-enable it.
+    codex:
+      support: built-in
+      key: >-
+        (built-in: with deny_read present, approved escalations stay sandboxed with denied files unreadable and
+        keep the profile's network setting, 0.164+)
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: vendor default
+    gemini-cli:
+      support: not-supported
+      notes: Each sandbox expansion request is a per-command prompt; no key removes it.
+    github-copilot:
+      support: native
+      set:
+        strict:
+          sandbox.allowBypass: false
+      notes: Unset = prompted per command and /sandbox disable allowed for the session.
+    kiro:
+      support: not-supported
+      notes: No documented escape-hatch key.
+    factory-droid:
+      support: built-in
+      key: '(built-in: no unsandboxed fallback exists)'
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: vendor default
+    opencode:
+      support: not-supported
+      notes: No sandbox.
+    cursor:
+      support: admin-console
+      key: Sandboxing Mode
+      values:
+        lenient: vendor default
+        balanced: enabled
+        strict: enabled
+      notes: >-
+        Files cannot stop --sandbox disabled; approving full network access for a command skips the team's
+        lists.
+    grok-build:
+      support: native
+      set:
+        strict:
+          sandbox.auto_allow_bash: false
+      label:
+        strict: "sandboxed shell commands still prompt (auto-allow pinned off)"
+      notes: Locks a secure value; only meaningful while the sandbox runs.
+- id: C-10
+  name: Sandbox weakening flags pinned off
+  category: sandbox
+  intent: >-
+    Flags that knowingly weaken isolation (nested/weaker modes, Apple Events, all Unix sockets, user namespaces,
+    non-loopback proxy, Windows learning or weaker implementations) stay off.
+  tiers:
+    lenient: vendor default (no sandbox is forced, so there is nothing to lock)
+    balanced: pinned off
+    strict: pinned off
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        strict:
+          sandbox.enableWeakerNestedSandbox: false
+          sandbox.enableWeakerNetworkIsolation: false
+          sandbox.allowAppleEvents: false
+          sandbox.allowNestedUserNamespaces: false
+          sandbox.network.allowAllUnixSockets: false
+          sandbox.network.allowLocalBinding: false
+      since: 2.1.305 (allowNestedUserNamespaces)
+      notes: >-
+        Strict only, where the sandbox runs (C-08); lenient and balanced run no sandbox, so the locks would
+        protect nothing there. Each key locks a weakening flag at its secure default. allowLocalBinding (macOS
+        only) also stops sandboxed dev servers from listening; they need the approved unsandboxed retry.
+    codex:
+      support: native
+      set:
+        strict:
+          windows.allowed_sandbox_implementations: [elevated]
+      label:
+        strict: 'Windows: only the elevated sandbox, no fallback to the weaker unelevated one'
+      notes: >-
+        The [experimental_network] escape flags default to false and are not written: any
+        [experimental_network] table turns on managed network requirements (core/src/config/mod.rs
+        managed_network_requirements_enabled), which changes default networking.
+    gemini-cli:
+      support: not-supported
+      notes: SEATBELT_PROFILE, SANDBOX_FLAGS and similar are user env vars with no settings lock.
+    github-copilot:
+      support: native
+      set:
+        strict:
+          sandbox.userPolicy.seatbelt.keychainAccess: false
+          sandbox.sandboxMcpServers: true
+          sandbox.sandboxLspServers: true
+      label:
+        strict: keychain access pinned off; local MCP and LSP servers forced into the sandbox
+      notes: >-
+        Lenient and balanced write no sandbox key at all: any 'sandbox' object blocks older clients. learningMode is
+        not written: its default is already "deny" and "allow" is accepted only via native Windows
+        device management.
+    kiro:
+      support: not-supported
+      notes: No keys beyond KGL sandbox.required / fs_mode / network_mode.
+    factory-droid:
+      support: not-supported
+      notes: No documented key.
+    opencode:
+      support: not-supported
+      notes: No sandbox.
+    cursor:
+      support: user-level-only
+      readme: 'sandbox.json: enableSharedBuildCache'
+      notes: Default false; not restated.
+    grok-build:
+      support: not-supported
+      notes: "No weakening flags beyond C-09."
+- id: C-11
+  name: 'Sandbox network: no domain allowlist and no strict-allowlist lock'
+  category: sandbox
+  intent: >-
+    Leave the sandbox's own network behaviour at the vendor default. No tier ships an org domain allowlist
+    or a 'managed domains only' / 'strict allowlist' lock (too intrusive).
+  tiers:
+    lenient: vendor default; no allowlist; no lock
+    balanced: vendor default; no allowlist; no lock
+    strict: vendor default; no allowlist; no lock
+  harnesses:
+    claude-code:
+      support: native
+      set: {}
+      readme: sandbox.network.allowedDomains / strictAllowlist / allowManagedDomainsOnly
+      notes: >-
+        Only strict turns the sandbox on (C-08), and with this allowlist empty every new host prompts once per
+        session (manual) or is checked per command (auto). An org can list its own hosts here.
+    codex:
+      support: native
+      set:
+        lenient:
+          permissions.baseline-workspace-network.description: Workspace sandbox with command network on, no domain filtering
+          permissions.baseline-workspace-network.extends: ':workspace'
+          permissions.baseline-workspace-network.network.enabled: true
+        balanced:
+          permissions.baseline-workspace-network.description: Workspace sandbox with command network on, no domain filtering
+          permissions.baseline-workspace-network.extends: ':workspace'
+          permissions.baseline-workspace-network.network.enabled: true
+        strict:
+          permissions.baseline-workspace-network.description: Workspace sandbox with command network on, no domain filtering
+          permissions.baseline-workspace-network.extends: ':workspace'
+          permissions.baseline-workspace-network.network.enabled: true
+      label:
+        lenient: 'default stays :workspace (no command network); managed profile baseline-workspace-network adds it'
+        balanced: 'default stays :workspace (no command network); managed profile baseline-workspace-network adds it'
+        strict: 'default stays :workspace (no command network); managed profile baseline-workspace-network adds it'
+      notes: >-
+        The profile allowlist (C-01) refuses user profiles, so this managed profile is the only way to give
+        commands network for a session. It is not the default (default_permissions is not set), and no
+        network_proxy, [experimental_network] or network.domains is written, any of which would turn it into an
+        allowlist. Tested on 0.178.0 on Linux: curl reaches the internet under it, deny_read and workspace-only
+        writes still hold, and a user profile with network on is refused. Not tested on Windows.
+    gemini-cli:
+      support: native
+      readme: tools.sandbox.networkAccess
+      notes: Applies only to the whole-process tools.sandbox mode, which the baselines do not use. Strict's tool
+        sandboxing (C-08) is offline by default, with network as a per-command prompt.
+    github-copilot:
+      support: native
+      set: {}
+      readme: sandbox.userPolicy.network.allowedHosts
+    kiro:
+      support: admin-console
+      key: KGL sandbox.network_mode
+      values:
+        lenient: unset
+        balanced: unset
+        strict: default_allowed (admin-console snippet, beside sandbox.required)
+      notes: >-
+        The vendor default, default_blocked, blocks every host no sandbox_network rule allows, so a required
+        sandbox without this key cuts commands off the network. Windows refuses default_allowed until the
+        one-time /sandbox setup. Any KGL rule naming sandbox_network, builtin or all turns on default deny again.
+    factory-droid:
+      support: native
+      key: sandbox.network.allowedDomains
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+      notes: >-
+        Only strict turns the sandbox on (C-08). There, only Factory, WorkOS and these domains are reachable
+        for shell commands, FetchUrl and WebSearch; others prompt in the TUI (60 s auto-deny) and are denied in
+        droid exec.
+    opencode:
+      support: not-supported
+      notes: No sandbox.
+    cursor:
+      support: user-level-only
+      readme: 'sandbox.json: networkPolicy.default / networkPolicyStrict'
+      notes: '''deny'' is the vendor default (with Cursor''s built-in default domains).'
+    grok-build:
+      support: native
+      notes: Nothing written; the sandbox profile's own network behaviour applies.
+- id: C-12
+  name: Exfiltration domain denylist
+  category: sandbox
+  intent: >-
+    Block known paste, file-drop, tunnel and webhook-capture hosts for fetch tools and sandboxed commands
+    in balanced and strict. Lenient ships no domain rules. The entries live in the curated command list;
+    this row records only the mechanism.
+  tiers:
+    lenient: none
+    balanced: 'on: curated exfil list'
+    strict: 'on: curated exfil list'
+  harnesses:
+    claude-code:
+      support: native
+      set: {}
+      label:
+        balanced: WebFetch denied to known exfiltration sites
+        strict: WebFetch and sandboxed commands denied to known exfiltration sites
+      keys: [permissions.deny, sandbox.network.deniedDomains]
+      notes: >-
+        Rendered as WebFetch(domain:host) deny rules in every tier with domain rules, and in strict also as
+        sandbox.network.deniedDomains, since WebFetch runs outside the sandbox. A managed deniedDomains also
+        locks repo proxy ports. In balanced, with no sandbox, shell commands to these hosts are not blocked.
+    codex:
+      support: not-supported
+      notes: >-
+        Verified (rust-v0.173.0 network proxy): deny entries act only inside the managed proxy, which
+        is allowlist-based; deny-only needs the proxy on plus allow '*', which changes default networking.
+        Not shipped; README limitation. Shell curl/wget are covered by command rules.
+    gemini-cli:
+      support: native
+      notes: 'No domain setting: a web_fetch deny rule with an argsPattern over the URL, in the tools policy
+        file. google_web_search cannot be scoped by domain.'
+    github-copilot:
+      support: native
+      set: {}
+      notes: >-
+        Rendered as Domain(*.host) entries in managed permissions.deny, which cover web fetch; deny wins and
+        unmatched URLs keep default prompting. Never write
+        sandbox.userPolicy.network.allowedHosts (a non-empty list blocks unmatched hosts) or limitTo (closed
+        world).
+    kiro:
+      support: native
+      key: 'rules[]: {capability: ''web_fetch'', match: [...], effect: ''deny''}'
+      values:
+        lenient: unset
+        balanced: list
+        strict: list
+      notes: Service-enforced on fetch.
+    factory-droid:
+      support: native
+      set: {}
+      notes: >-
+        sandbox.network.deniedDomains (written by the renderer from the domain rules). Not in the docs but in
+        the CLI schema; acts only while the sandbox runs, which strict turns on (C-08).
+    opencode:
+      support: native
+      set: {}  # rendered from the domain rules
+      notes: Policies are the hard layer; shell curl/wget are only reachable through shell rules.
+    cursor:
+      support: user-level-only
+      notes: >-
+        Rendered from the domain rules into sandbox.json networkPolicy.deny (always unioned) and
+        cli-config.json permissions.deny WebFetch(<host>). Admin console: Blocked domains and IPs.
+    grok-build:
+      support: native
+      set: {}
+      notes: Rendered from the domain rules as WebFetch(domain:host) deny rules, which cover every subdomain. Shell curl/wget are covered by command rules.
+- id: C-13
+  name: Workspace boundary for file tools
+  category: sandbox
+  intent: >-
+    Limit where the agent's own file tools can write, and in strict also read, outside the project.
+  tiers:
+    lenient: no boundary
+    balanced: vendor default, or writes outside the workspace ask first
+    strict: writes outside the workspace blocked; reads outside the workspace blocked or asked
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        strict:
+          permissions.blockWritesOutsideWorkingDirectories: true
+          permissions.blockReadsOutsideWorkingDirectories: true
+      since: 2.1.314 (writes), 2.1.257 (reads)
+      notes: >-
+        Strict only: writes outside the workspace already prompt by default, and a hard block breaks
+        worktrees and edits the user approved. Does not limit Bash, MCP or hooks. Strict must not also set
+        sandbox.filesystem.allowManagedReadPathsOnly (it cancels the sandbox half).
+    codex:
+      support: native
+      notes: Writes are limited to the workspace by the :workspace profile (C-01). No read-boundary key.
+    gemini-cli:
+      support: not-supported
+      notes: No boundary key; strict's tool sandbox (C-08) keeps shell writes in the workspace.
+    github-copilot:
+      support: native
+      set:
+        strict:
+          sandbox.userPolicy.filesystem.readwritePaths: []
+      label:
+        strict: sandboxed commands write only the working directory and temp; user-added writable paths removed
+      notes: Sandbox writes are cwd + temp; strict also removes developers' extra writable paths.
+    kiro:
+      support: admin-console
+      key: KGL sandbox.fs_mode
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+      notes: >-
+        'block' closes paths outside the workspace inside the sandbox; not set.
+    factory-droid:
+      support: not-supported
+      notes: Only sandbox path lists (path rules, in the command list).
+    opencode:
+      support: native
+      set:
+        balanced:
+          permissions:
+          - {action: edit, resource: '/*', effect: ask}
+          - {action: edit, resource: '?:/*', effect: ask}
+          - {action: edit, resource: '/Users/*/.opencode/plan/*', effect: allow}
+          - {action: edit, resource: '/home/*/.opencode/plan/*', effect: allow}
+          - {action: edit, resource: '/root/.opencode/plan/*', effect: allow}
+          - {action: edit, resource: '?:/Users/*/.opencode/plan/*', effect: allow}
+        strict:
+          permissions:
+          - {action: edit, resource: '/*', effect: deny}
+          - {action: edit, resource: '?:/*', effect: deny}
+          - {action: external_directory, resource: '*', effect: deny}
+          - {action: edit, resource: '/Users/*/.opencode/plan/*', effect: allow}
+          - {action: edit, resource: '/home/*/.opencode/plan/*', effect: allow}
+          - {action: edit, resource: '/root/.opencode/plan/*', effect: allow}
+          - {action: edit, resource: '?:/Users/*/.opencode/plan/*', effect: allow}
+          - {action: external_directory, resource: '/Users/*/.opencode/plan/*', effect: allow}
+          - {action: external_directory, resource: '/home/*/.opencode/plan/*', effect: allow}
+          - {action: external_directory, resource: '/root/.opencode/plan/*', effect: allow}
+          - {action: external_directory, resource: '?:/Users/*/.opencode/plan/*', effect: allow}
+          policies:
+          - {action: tool.use, resource: 'edit:/*', effect: deny}
+          - {action: tool.use, resource: 'edit:?:/*', effect: deny}
+          - {action: tool.use, resource: 'external_directory:*', effect: deny}
+          - {action: tool.use, resource: 'edit:/Users/*/.opencode/plan/*', effect: allow}
+          - {action: tool.use, resource: 'edit:/home/*/.opencode/plan/*', effect: allow}
+          - {action: tool.use, resource: 'edit:/root/.opencode/plan/*', effect: allow}
+          - {action: tool.use, resource: 'edit:?:/Users/*/.opencode/plan/*', effect: allow}
+          - {action: tool.use, resource: 'external_directory:/Users/*/.opencode/plan/*', effect: allow}
+          - {action: tool.use, resource: 'external_directory:/home/*/.opencode/plan/*', effect: allow}
+          - {action: tool.use, resource: 'external_directory:/root/.opencode/plan/*', effect: allow}
+          - {action: tool.use, resource: 'external_directory:?:/Users/*/.opencode/plan/*', effect: allow}
+      label:
+        balanced: edits to absolute paths ask first (a soft permission; no hard policy)
+      notes: >-
+        Balanced asks rather than denies, so an ordinary request to edit a file elsewhere still works.
+        Lenient and balanced leave external_directory at the vendor default (credential paths are denied
+        by the path rules). Also applies to the shell's cwd and scanner-inferred directories (best effort).
+    cursor:
+      support: user-level-only
+      set:
+        strict:
+          sandbox.json:readBoundary: workspace
+      label:
+        strict: reads outside the workspace ask first; sandboxed commands see only the workspace
+      since: IDE 3.23
+      notes: >-
+        Strict only, like the credential-read locks on other harnesses: toolchains that read config from the home
+        directory fail under it. Reads outside ask first; sandboxed commands see only the workspace, system paths
+        and ~/.ssh/known_hosts.
+    grok-build:
+      support: native
+      notes: The strict workspace sandbox limits shell writes to the workspace (C-08). No file-tool boundary key.
+- id: C-14
+  name: Sandbox credential masking / denial
+  category: sandbox
+  intent: >-
+    Sandboxed commands cannot read cloud, SSH and forge credentials or secret env vars even when a command
+    is allowed to run.
+  tiers:
+    lenient: none
+    balanced: none
+    strict: deny cloud/SSH/forge credential files and secret env vars to sandboxed commands
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        strict:
+          sandbox.credentials.files:
+          - path: ~/.aws
+            mode: deny
+          - path: ~/.ssh
+            mode: deny
+          - path: ~/.config/gcloud
+            mode: deny
+          - path: ~/.azure
+            mode: deny
+          - path: ~/.config/gh
+            mode: deny
+          - path: ~/.git-credentials
+            mode: deny
+          sandbox.credentials.envVars:
+          - name: AWS_SECRET_ACCESS_KEY
+            mode: deny
+          - name: AWS_SESSION_TOKEN
+            mode: deny
+          - name: AZURE_CLIENT_SECRET
+            mode: deny
+          - name: GH_TOKEN
+            mode: deny
+          - name: GITHUB_TOKEN
+            mode: deny
+          - name: GITLAB_TOKEN
+            mode: deny
+      since: 2.1.224
+      notes: >-
+        Strict only, where the sandbox runs (C-08). 'mask' needs sandbox.network.tlsTerminate with an org CA, so
+        only 'deny' is possible. Applies to sandboxed commands; a command the user approves to run outside the
+        sandbox sees them. Paths overlap the curated sensitive-file list, which denies secrets in every tier
+        through tool rules.
+    codex:
+      support: not-supported
+      notes: >-
+        No masking. Secret files are denied by deny_read path rules (command list); env stripping is C-15.
+    gemini-cli:
+      support: not-supported
+      notes: No masking; env redaction is C-15.
+    github-copilot:
+      support: native
+      set:
+        strict:
+          sandbox.auth.gh: false
+          sandbox.allowDevToolAccess: false
+      label:
+        strict: no gh token and no dev-tool configs or caches (registry tokens) inside the sandbox
+      notes: sandbox.auth.git stays on (push needs it).
+    kiro:
+      support: not-supported
+      notes: No key.
+    factory-droid:
+      support: not-supported
+      notes: No key; under the sandbox, local MCP servers get a minimal env (built-in).
+    opencode:
+      support: not-supported
+      notes: No sandbox.
+    cursor:
+      support: not-supported
+      notes: >-
+        No documented key. In strict, readBoundary 'workspace' (C-13) hides ~/.ssh except known_hosts from
+        sandboxed commands.
+    grok-build:
+      support: not-supported
+      notes: "No masking. Secret files are denied by Read/Edit rules; combine them with the sandbox for OS-level isolation."
+- id: C-15
+  name: Secret env vars stripped from agent subprocesses
+  category: sandbox
+  intent: >-
+    Commands and MCP servers the agent starts do not inherit secret-looking environment variables.
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: stripped
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        strict:
+          env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+      label:
+        strict: stripped from shell commands, hooks and stdio MCP servers
+      readme: env.CLAUDE_CODE_MCP_ALLOWLIST_ENV
+      notes: >-
+        Strict only. SUBPROCESS_ENV_SCRUB also turns off sandbox auto-allow; it leaves GitHub tokens and proxy
+        vars, which strict's sandbox credential list (C-14) denies to sandboxed commands. CLAUDE_CODE_MCP_ALLOWLIST_ENV is not set: it breaks MCP servers that need inherited env, and
+        strict is already covered by the scrub.
+    codex:
+      support: native
+      set:
+        strict:
+          config.toml:shell_environment_policy.ignore_default_excludes: false
+      label:
+        strict: 'default in config.toml: variables named *KEY*, *SECRET*, *TOKEN* are not passed to commands'
+      notes: >-
+        Strict only. The vendor default passes the whole parent environment to commands (the same as a terminal);
+        strict turns the KEY/SECRET/TOKEN filter on as a config.toml default, not enforced. Tools that read
+        GITHUB_TOKEN or NPM_TOKEN from the environment stop seeing them.
+    gemini-cli:
+      support: native
+      set:
+        strict:
+          security.environmentVariableRedaction.enabled: true
+          security.environmentVariableRedaction.allowed: [REQUESTS_CA_BUNDLE]
+      label:
+        strict: secret-looking variables stripped from commands; REQUESTS_CA_BUNDLE kept
+      notes: >-
+        Strict only: the name matcher also strips SSH_AUTH_SOCK, gh and cloud credentials, which breaks git over
+        SSH and cloud CLIs. Names matching /CERT/i (NODE_EXTRA_CA_CERTS, SSL_CERT_FILE) and proxy URLs with a
+        user and password are stripped even when allowed (environmentSanitization.ts), so only
+        REQUESTS_CA_BUNDLE is listed. Commands behind TLS inspection or a credentialed proxy may fail.
+    github-copilot:
+      support: not-supported
+      notes: No key (a built-in denylist blocks inline LD_*, DYLD_*, GIT_SSH_COMMAND and similar).
+    kiro:
+      support: not-supported
+      notes: No key.
+    factory-droid:
+      support: not-supported
+      notes: No key; minimal env for MCP servers under the sandbox is built in.
+    opencode:
+      support: not-supported
+      notes: No key.
+    cursor:
+      support: not-supported
+      notes: No key.
+    grok-build:
+      support: native
+      set:
+        strict:
+          managed_config.toml:shell_environment_policy.ignore_default_excludes: false
+      label:
+        strict: "default in managed_config.toml: variables named *KEY*, *SECRET*, *TOKEN* are not passed to commands"
+      notes: Strict only. A managed_config.toml default, not enforced. Tools that read GITHUB_TOKEN or NPM_TOKEN from the environment stop seeing them.
+- id: C-18
+  name: Repo-declared MCP servers never auto-approved
+  category: mcp
+  intent: A server defined in a cloned repo does not connect without an explicit user approval.
+  tiers:
+    lenient: 'on'
+    balanced: 'on'
+    strict: 'on'
+  harnesses:
+    claude-code:
+      support: built-in
+      key: '(built-in: project servers need approval; enableAllProjectMcpServers defaults to false)'
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: vendor default
+      notes: >-
+        Nothing written: a managed false would only restate the default, and a user's own true still wins.
+    codex:
+      support: built-in
+      key: '(built-in: untrusted projects load no MCP; 0.169+ also for codex exec)'
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: vendor default
+    gemini-cli:
+      support: native
+      notes: 'Covered by folder trust (C-06): an untrusted folder connects no MCP servers.'
+    github-copilot:
+      support: not-supported
+      notes: No key; GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP lets -p runs load repo servers.
+    kiro:
+      support: not-supported
+      notes: No documented key.
+    factory-droid:
+      support: not-supported
+      notes: TUI excludes untrusted folders; droid exec never asks for trust. No key.
+    opencode:
+      support: not-supported
+      notes: >-
+        Project servers are additive and connect automatically; only policies mcp.use can stop them (C-19).
+    cursor:
+      support: not-supported
+      notes: No key (CVE-2025-64109 fixed the run-on-open case). Admin console MCP allowlist.
+    grok-build:
+      support: native
+      readme: enable_all_project_mcp_servers
+      notes: Project servers load only from trusted folders; false would drop every project server, so it stays unset.
+- id: C-19
+  name: MCP server allowlist
+  category: mcp
+  intent: >-
+    Strict runs only org-approved MCP servers; the shipped list is empty until the org adds its servers
+    (README snippet).
+  tiers:
+    lenient: none (README snippet)
+    balanced: none (README snippet)
+    strict: managed allowlist only; empty until the org adds servers
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        strict:
+          allowManagedMcpServersOnly: true
+          allowedMcpServers: []
+      since: 2.1.273 (cross-source lock)
+      notes: The lock alone blocks nothing unless a managed allowedMcpServers list is also set.
+    codex:
+      support: native
+      set:
+        strict:
+          mcp_servers: {}
+      label:
+        strict: no MCP server runs (plugin-bundled ones included) until the org lists its servers
+      notes: An empty table also disables plugin-bundled servers.
+    gemini-cli:
+      support: native
+      set:
+        strict:
+          mcp.allowed:
+          - managed-settings-no-mcp
+          managed-settings-tools.toml:mcp-servers: deny
+      notes: An empty mcp.allowed means no restriction, hence the placeholder. --allowed-mcp-server-names
+        replaces it, but the admin deny still applies.
+      label:
+        strict: no MCP servers until the org adds its own (every MCP tool denied)
+    github-copilot:
+      support: native
+      set:
+        strict:
+          allowedMcpServers: []
+          allowManagedMcpServersOnly: true
+          policy.json:ChatAllowManagedMcpServersOnly: true
+      notes: '[] still allows built-in first-party servers. Not applied to MCP servers in repository custom
+        agent profiles.'
+    kiro:
+      support: native
+      set:
+        strict:
+          rules: [{capability: mcp, effect: deny}]
+      label:
+        strict: every MCP tool call denied; empty until the org adds servers
+      notes: 'Admin console alternative: mcp_tools.enabled / mcp_registry_url.'
+    factory-droid:
+      support: native
+      set:
+        strict:
+          mcpPolicy:
+            enabled: true
+            allowlist: []
+    opencode:
+      support: native
+      set:
+        strict:
+          policies:
+          - {action: mcp.use, resource: '*', effect: deny}
+      since: 2.2.3
+      notes: >-
+        mcp.use matches the configured name, which a user file can re-point; allowlist names the managed
+        file also defines.
+    cursor:
+      support: user-level-only
+      set:
+        strict:
+          cli-config.json:permissions.deny: ['Mcp(*:*)']
+      label:
+        strict: every MCP tool denied in the CLI until the org allows its servers
+      notes: 'Files cannot block MCP in the IDE. Admin console: MCP allowlist.'
+    grok-build:
+      support: native
+      set:
+        strict:
+          allow_managed_mcp_servers_only: true
+      label:
+        strict: "no MCP server runs until the org lists its servers"
+      notes: >-
+        Tighten-only across every layer. The lockdown requires a positive allowed_mcp_servers match even with no
+        list, so no empty list is written (09-plugins.md, restrict which MCP servers can run).
+- id: C-20
+  name: MCP tool-call approval for unvetted servers
+  category: mcp
+  intent: >-
+    No blanket MCP prompting in lenient or balanced, where it would make every MCP server feel broken. In
+    strict, MCP tool calls ask where the harness has a key beside the allowlist (C-19).
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: 'MCP tool calls ask where a key exists; otherwise only allowlisted servers run (C-19)'
+  harnesses:
+    claude-code:
+      support: native
+      set: {}
+      readme: permissions.ask mcp__*
+      notes: Classifier reviews MCP calls in auto mode; not set.
+    codex:
+      support: not-supported
+      notes: Per-server approval modes are user config; requirements control only app tools.
+    gemini-cli:
+      support: native
+      notes: >-
+        Not set: the vendor already confirms MCP tool calls unless a server is trusted. Strict denies every
+        MCP tool through the allowlist (C-19).
+    github-copilot:
+      support: not-supported
+      notes: No managed approval key for MCP tool calls.
+    kiro:
+      support: native
+      notes: >-
+        Not set: an ask rule prompts on every MCP call forever and denies them headless. Strict denies every
+        MCP tool call through the allowlist (C-19).
+    factory-droid:
+      support: native
+      set:
+        strict:
+          mcpAutonomyUrlOverrides:
+          - urlPattern: https://**
+            defaultLevel: high
+          - urlPattern: http://**
+            defaultLevel: high
+      label:
+        strict: remote MCP tool calls need High autonomy to run unasked
+    opencode:
+      support: native
+      set: {}
+      notes: Soft only. Not set.
+    cursor:
+      support: user-level-only
+      key: (Auto-review classifies MCP calls; permissions.json mcpAllowlist only auto-runs)
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: vendor default
+    grok-build:
+      support: native
+      set:
+        strict:
+          permission.ask: ['mcp__*']
+      label:
+        strict: "every MCP tool call asks (and only allowlisted servers run)"
+      notes: An org ask outranks any user allow.
+- id: C-21
+  name: Account-linked cloud connectors
+  category: mcp
+  intent: Connectors configured in a web account (remote MCP / apps) are off in strict.
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: 'off'
+  harnesses:
+    claude-code:
+      support: native
+      readme: disableClaudeAiConnectors
+      notes: Not set; the empty managed MCP allowlist (C-19) already blocks claude.ai connectors in strict.
+    codex:
+      support: native
+      set:
+        strict:
+          features.apps: false
+      label:
+        strict: apps and connectors off
+    gemini-cli:
+      support: not-supported
+      notes: No connector concept.
+    github-copilot:
+      support: native
+      set:
+        strict:
+          policy.json:ChatCopilotConnectors: false
+      notes: Any managed MCP allowlist also blocks connectors not on it.
+    kiro:
+      support: not-supported
+      notes: No connector concept in the device file.
+    factory-droid:
+      support: not-supported
+      notes: No documented key.
+    opencode:
+      support: not-supported
+      notes: No connector concept.
+    cursor:
+      support: admin-console
+      key: MCP Configuration (cloud lists)
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: org allowlist
+    grok-build:
+      support: not-supported
+      notes: "No account-linked connector key."
+- id: C-22
+  name: Plugin / extension marketplace sources
+  category: extensibility
+  intent: >-
+    Plugins and extensions bundle code, hooks and MCP servers. Strict allows only org-declared sources;
+    lenient and balanced leave the marketplaces a user chooses to add alone.
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: org-declared sources only (none shipped)
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        strict:
+          strictKnownMarketplaces: []
+      since: 2.1.223
+    codex:
+      support: native
+      set:
+        strict:
+          marketplaces.restrict_to_allowed_sources: true
+          marketplaces.allowed_sources: {}
+          features.remote_plugin: false
+          features.plugin_sharing: false
+      label:
+        strict: no plugin marketplace until the org lists one; remote plugin catalog and plugin sharing off
+      notes: Desktop app and CLI only.
+    gemini-cli:
+      support: native
+      set:
+        strict:
+          security.blockGitExtensions: true
+          security.allowedExtensions:
+          - ^$
+      notes: Strict only; blocking git and GitHub-release installs would block nearly every extension in balanced.
+      label:
+        strict: no extensions until the org allows its own
+    github-copilot:
+      support: native
+      set:
+        strict:
+          strictKnownMarketplaces: []
+          policy.json:ChatPluginsEnabled: false
+      label:
+        strict: no marketplaces until the org lists its own; VS Code plugins off
+    kiro:
+      support: not-supported
+      notes: Only a private gallery URL (org-specific).
+    factory-droid:
+      support: native
+      set:
+        strict:
+          strictKnownMarketplaces: []
+    opencode:
+      support: native
+      set:
+        strict:
+          policies:
+          - {action: plugin.use, resource: '*', effect: deny}
+      label:
+        strict: every plugin denied until the org allowlists it
+      notes: No marketplace concept; see C-23 for repo plugins.
+    cursor:
+      support: admin-console
+      key: Team marketplaces; Marketplace install cooldown
+      values:
+        lenient: vendor default
+        balanced: 72 h install cooldown (no source restriction)
+        strict: team only, publishing off; 168 h
+      notes: A cooldown only delays installs of newly published versions, so balanced keeps it; it blocks nothing.
+    grok-build:
+      support: native
+      set:
+        strict:
+          strict_known_marketplaces: []
+      label:
+        strict: "no plugin marketplace until the org lists one"
+      readme: marketplace.require_sha
+      notes: Tighten-only; an empty list is a full lockdown.
+- id: C-23
+  name: Repo- and user-supplied in-process code (repo plugins, mods)
+  category: extensibility
+  intent: >-
+    Code a cloned repo or the agent itself drops into the harness does not run with the harness's privileges.
+  tiers:
+    lenient: repo plugin code blocked where a key exists
+    balanced: + user/agent-written mods limited to org ones
+    strict: all plugin code org-allowlisted only
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        balanced:
+          pluginConfigs["cc-plugin-sec-default@builtin"].options.allowManagedModsOnly: true
+        strict:
+          pluginConfigs["cc-plugin-sec-default@builtin"].options.allowManagedModsOnly: true
+      label:
+        balanced: user- and agent-written mods limited to org ones
+        strict: user- and agent-written mods limited to org ones
+      since: 2.1.286 (mods)
+      notes: >-
+        The guard loads whenever managed settings exist, so ask rules still prompt for user mods in every
+        tier.
+    codex:
+      support: not-supported
+      notes: Covered by C-22 and hook trust review.
+    gemini-cli:
+      support: not-supported
+      notes: Covered by C-22 (extensions).
+    github-copilot:
+      support: not-supported
+      notes: Covered by C-22 / C-26.
+    kiro:
+      support: not-supported
+      notes: No key.
+    factory-droid:
+      support: native
+      set:
+        strict:
+          strictEnabledPlugins: true
+      notes: strictEnabledPlugins also disables Factory's default plugins unless listed.
+    opencode:
+      support: native
+      set:
+        lenient:
+          policies:
+          - {action: plugin.use, resource: '*/.opencode/plugin*', effect: deny}
+        balanced:
+          policies:
+          - {action: plugin.use, resource: '*/.opencode/plugin*', effect: deny}
+        strict:
+          policies:
+          - {action: plugin.use, resource: '*/.opencode/plugin*', effect: deny}
+      label:
+        lenient: plugin code in a repository's .opencode/plugin(s) folders blocked
+        balanced: plugin code in a repository's .opencode/plugin(s) folders blocked
+        strict: every plugin denied until the org allowlists it
+      notes: npm/path plugins named in a repo 'plugins' array still load in lenient and balanced.
+    cursor:
+      support: not-supported
+      notes: No file key (--plugin-dir has no file control).
+    grok-build:
+      support: not-supported
+      notes: "Covered by C-22."
+- id: C-24
+  name: Command-sourced plugins and CLI sideload flags
+  category: extensibility
+  intent: >-
+    No plugin is installed by running a marketplace-declared command outside the permission rules; in strict,
+    lockdowns cannot be skipped per run by CLI flags.
+  tiers:
+    lenient: vendor default
+    balanced: command-sourced plugins off
+    strict: command-sourced plugins and sideload flags off
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        balanced:
+          disableCommandPluginSources: true
+        strict:
+          disableCommandPluginSources: true
+          disableSideloadFlags: true
+      since: 2.1.229 / 2.1.193
+      notes: >-
+        Sideload flags (--mcp-config, --plugin-dir, --plugin-url, --agents, CLAUDE_CODE_PLUGIN_DIRS) are off in
+        strict only: they matter beside strict's lockdowns, and in balanced they break Desktop's synced plugins
+        and skills.
+    codex:
+      support: not-supported
+      notes: No key.
+    gemini-cli:
+      support: not-supported
+      notes: No key (--allowed-mcp-server-names is a known user bypass).
+    github-copilot:
+      support: not-supported
+      notes: No key.
+    kiro:
+      support: not-supported
+      notes: No key.
+    factory-droid:
+      support: not-supported
+      notes: No key.
+    opencode:
+      support: not-supported
+      notes: No key.
+    cursor:
+      support: not-supported
+      notes: No key (--plugin-dir).
+    grok-build:
+      support: not-supported
+      notes: "No key."
+- id: C-25
+  name: Inline shell in skills and commands
+  category: extensibility
+  intent: Skill and command templates cannot run shell at load time outside the permission rules.
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: 'off'
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        strict:
+          disableSkillShellExecution: true
+      notes: >-
+        Strict only: inline commands still pass the permission rules, and balanced would lose the git context
+        skills inject.
+    codex:
+      support: not-supported
+      notes: No key (skill scripts prompt under granular skill_approval).
+    gemini-cli:
+      support: not-supported
+      notes: No key; !{..} in custom commands goes through confirmation.
+    github-copilot:
+      support: not-supported
+      notes: No key.
+    kiro:
+      support: not-supported
+      notes: No key.
+    factory-droid:
+      support: not-supported
+      notes: No key.
+    opencode:
+      support: not-supported
+      notes: No key.
+    cursor:
+      support: not-supported
+      notes: No key.
+    grok-build:
+      support: not-supported
+      notes: "No key."
+- id: C-26
+  name: Hooks lockdown
+  category: extensibility
+  intent: >-
+    Hooks run arbitrary code at events the developer does not see; strict runs only org-managed hooks
+    (none shipped).
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: org-managed hooks only
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        strict:
+          allowManagedHooksOnly: true
+      readme: allowedHttpHookUrls, httpHookAllowedEnvVars
+      notes: >-
+        The only key that also stops hooks of plugins installed before the policy. Also disables /goal and
+        user status lines. The HTTP hook lists are not set: an empty allowedHttpHookUrls blocks every HTTP
+        hook, and both are redundant under allowManagedHooksOnly.
+    codex:
+      support: native
+      readme: allow_managed_hooks_only
+      notes: Not set; every non-managed hook already needs per-hash trust review before it runs (vendor default).
+    gemini-cli:
+      support: native
+      readme: hooksConfig.enabled
+      notes: >-
+        Not set: there is no managed-hooks-only mode, only a kill switch that also turns off org hooks, and
+        repository hooks already need folder trust (C-06).
+    github-copilot:
+      support: native
+      set:
+        strict:
+          allowManagedHooksOnly: true
+          policy.json:ChatAllowManagedHooksOnly: true
+    kiro:
+      support: not-supported
+      notes: No hook lock; strict denies agent writes to .kiro/hooks via path rules (command list).
+    factory-droid:
+      support: native
+      set:
+        strict:
+          allowManagedHooksOnly: true
+      since: 0.156.2
+    opencode:
+      support: not-supported
+      notes: Hooks are a plugin API (C-23).
+    cursor:
+      support: admin-console
+      key: Team hooks
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: team hooks only
+    grok-build:
+      support: native
+      set:
+        strict:
+          allow_managed_hooks_only: true
+      label:
+        strict: "only hooks from enforced org sources run (none shipped)"
+      notes: Tighten-only across every layer.
+- id: C-27
+  name: Skills and custom-agent sources
+  category: extensibility
+  intent: >-
+    Strict loads skills, agents and other customizations only from managed settings or approved plugins,
+    not from other tools' folders or personal accounts.
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: managed / approved-plugin sources only
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        strict:
+          strictPluginOnlyCustomization: true
+          syncClaudeAiPlugins: false
+      since: 2.1.273 (syncClaudeAiPlugins)
+      readme: syncClaudeAiSkills, disableDirectMcpSkills
+      notes: >-
+        Synced claude.ai plugins load outside the marketplace allowlist, so strict turns them off.
+        syncClaudeAiSkills is redundant with the strictPluginOnlyCustomization skills lock, and MCP-served
+        skills are off by default for org sign-ins, with no MCP source left in strict.
+    codex:
+      support: not-supported
+      notes: No requirements key for skills.
+    gemini-cli:
+      support: admin-console
+      key: Unmanaged Capabilities (admin.skills.enabled)
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: vendor default
+      notes: skills.enabled is all-or-nothing and left unset.
+    github-copilot:
+      support: native
+      set:
+        strict:
+          strictPluginOnlyCustomization: true
+          policy.json:ChatStrictPluginOnlyCustomization: true
+    kiro:
+      support: not-supported
+      notes: No lock; Enterprise Management can only add org skills.
+    factory-droid:
+      support: not-supported
+      notes: Only disabledSkills (user/project union).
+    opencode:
+      support: native
+      set:
+        strict:
+          policies:
+          - {action: skill.use, resource: '*', effect: deny}
+      label:
+        strict: every skill denied until the org allowlists it
+      since: 2.2.3
+      notes: Blocks every skill, not only foreign ones.
+    cursor:
+      support: admin-console
+      key: Plugins / skills controls
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: team sources only
+    grok-build:
+      support: native
+      readme: compat.claude.skills, compat.cursor.skills
+      notes: Only toggles for reading other harnesses' skills; no managed-source lock.
+- id: C-28
+  name: Agent self-configuration tool
+  category: extensibility
+  intent: >-
+    A built-in tool that lets the agent add MCP servers, secrets or routing is off from balanced. Shell-based
+    self-config is in the command list.
+  tiers:
+    lenient: vendor default
+    balanced: 'off'
+    strict: 'off'
+  harnesses:
+    claude-code:
+      support: not-supported
+      notes: No such tool; settings files are protected paths.
+    codex:
+      support: not-supported
+      notes: No such tool.
+    gemini-cli:
+      support: not-supported
+      notes: No such tool.
+    github-copilot:
+      support: not-supported
+      notes: No such tool.
+    kiro:
+      support: not-supported
+      notes: No such tool; Kiro write-protects .kiro/ via file tools.
+    factory-droid:
+      support: not-supported
+      notes: No such tool.
+    opencode:
+      support: not-supported
+      notes: No such tool.
+    cursor:
+      support: not-supported
+      notes: No such tool.
+    grok-build:
+      support: not-supported
+      notes: "No such tool."
+- id: C-29
+  name: Editor extension allowlist
+  category: extensibility
+  intent: >-
+    In IDE harnesses, strict allows only the vendor's own extensions and tools until the org adds its
+    own.
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: vendor publisher only
+  harnesses:
+    claude-code:
+      support: not-supported
+      notes: CLI; no editor extensions.
+    codex:
+      support: not-supported
+      notes: No key.
+    gemini-cli:
+      support: not-supported
+      notes: CLI (extensions are C-22).
+    github-copilot:
+      support: native
+      set:
+        strict:
+          policy.json:ChatAgentExtensionTools: false
+      label:
+        strict: tools contributed by third-party VS Code extensions off
+      notes: Blocks tools contributed by third-party VS Code extensions, not the extensions themselves. AllowedExtensions
+        stays unset in every tier.
+    kiro:
+      support: not-supported
+      notes: Only a private gallery URL (org-specific).
+    factory-droid:
+      support: not-supported
+      notes: No key.
+    opencode:
+      support: not-supported
+      notes: No key.
+    cursor:
+      support: user-level-only
+      set:
+        strict:
+          policy.json:AllowedExtensions: '{"anysphere": true}'
+      label:
+        strict: Cursor's own extensions only
+      notes: >-
+        JSON string value; any entry blocks everything unlisted. Breaks already-installed extensions.
+    grok-build:
+      support: not-supported
+      notes: "CLI; no editor extensions."
+- id: C-30
+  name: Harness paths that ignore managed policy are closed
+  category: integrity
+  intent: >-
+    Legacy harness modes that do not enforce the org file cannot be used in any tier, since they would bypass
+    even lenient's rules. Third-party agents a user picks on purpose stay available in lenient.
+  tiers:
+    lenient: closed
+    balanced: closed
+    strict: closed
+  harnesses:
+    claude-code:
+      support: not-supported
+      notes: Not applicable.
+    codex:
+      support: native
+      set:
+        lenient:
+          allowed_sandbox_modes: [read-only, workspace-write]
+        balanced:
+          allowed_sandbox_modes: [read-only, workspace-write]
+        strict:
+          allowed_sandbox_modes: [read-only, workspace-write]
+      label:
+        lenient: clients older than 0.138 cannot pick danger-full-access either
+        balanced: clients older than 0.138 cannot pick danger-full-access either
+        strict: clients older than 0.138 cannot pick danger-full-access either
+      notes: Legacy sandbox modes, kept beside the profile allowlist for clients that ignore profiles.
+    gemini-cli:
+      support: not-supported
+      notes: Not applicable.
+    github-copilot:
+      support: native
+      set:
+        lenient:
+          vscode.temporaryAllowLocalHarness: false
+          policy.json:ChatTemporaryDefaultToLocalHarness: false
+          policy.json:ChatEditorPreferCopilotHarness: true
+        balanced:
+          vscode.temporaryAllowLocalHarness: false
+          policy.json:ChatTemporaryDefaultToLocalHarness: false
+          policy.json:ChatEditorPreferCopilotHarness: true
+          policy.json:Claude3PIntegration: false
+          policy.json:Codex3PIntegration: false
+        strict:
+          vscode.temporaryAllowLocalHarness: false
+          policy.json:ChatTemporaryDefaultToLocalHarness: false
+          policy.json:ChatEditorPreferCopilotHarness: true
+          policy.json:Claude3PIntegration: false
+          policy.json:Codex3PIntegration: false
+          policy.json:ChatAgentHostCustomTerminalTool: false
+      label:
+        lenient: VS Code Local harness off; chats use the Copilot harness, which enforces these files
+        balanced: VS Code Local, Claude and Codex harnesses off
+        strict: VS Code Local, Claude and Codex harnesses off; custom terminal tools off
+      since: VS Code 1.143 (temporaryAllowLocalHarness)
+      notes: Any Copilot managed setting already restricts VS Code chats to the Copilot harness (VS Code docs); the device policies hold that on VS Code builds that predate it. ChatAgentHostCustomTerminalTool
+        false keeps Copilot sessions on the built-in shell tool, where managed rules apply.
+    kiro:
+      support: native
+      set:
+        lenient:
+          settings["cli_v2.enabled"]: false
+        balanced:
+          settings["cli_v2.enabled"]: false
+        strict:
+          settings["cli_v2.enabled"]: false
+      label:
+        lenient: legacy V2 CLI agent off
+        balanced: legacy V2 CLI agent off
+        strict: legacy V2 CLI agent off
+      notes: >-
+        Verified (3.8.1): JSON boolean false inside the settings object of managed-settings.json;
+        a string is ignored (V2 stays on). A file with settings must also carry "rules": [], or the V3
+        agent denies every tool. kiro-cli --v2 then exits. Breaks headless runs without --v3. Set in every
+        tier: the V2 agent ignores every managed rule, so it would bypass lenient too.
+    factory-droid:
+      support: not-supported
+      notes: Not applicable.
+    opencode:
+      support: not-supported
+      notes: V1 clients reject the V2 file outright (deploying bans V1).
+    cursor:
+      support: not-supported
+      notes: Not applicable.
+    grok-build:
+      support: native
+      set:
+        lenient:
+          ui.yolo: false
+        balanced:
+          ui.yolo: false
+        strict:
+          ui.yolo: false
+          fail_closed: true
+      label:
+        lenient: "legacy yolo key pinned off as well"
+        balanced: "legacy yolo key pinned off as well"
+        strict: "legacy yolo key pinned off as well; Grok refuses to start if signed requirements cannot be applied"
+      notes: >-
+        Locks the legacy key beside C-01. fail_closed is strict only: with it, an edited synced copy or a
+        missing signature stops Grok from starting instead of starting without the pins.
+- id: C-31
+  name: No training on org data
+  category: privacy
+  intent: Prompts and code are not used to train models.
+  tiers:
+    lenient: opted out
+    balanced: opted out
+    strict: opted out
+  harnesses:
+    claude-code:
+      support: admin-console
+      key: Commercial terms / organization privacy settings
+      values:
+        lenient: opted out
+        balanced: opted out
+        strict: opted out
+      notes: No device key; commercial accounts are not trained on by default.
+    codex:
+      support: admin-console
+      key: Workspace data controls
+      values:
+        lenient: opted out
+        balanced: opted out
+        strict: opted out
+    gemini-cli:
+      support: admin-console
+      key: Account tier (Code Assist Standard/Enterprise); individuals' /privacy setting
+      values:
+        lenient: opted out
+        balanced: opted out
+        strict: opted out
+      notes: No settings key; identity snippet keeps users off the individuals tier.
+    github-copilot:
+      support: admin-console
+      key: Plan terms (Business/Enterprise)
+      values:
+        lenient: opted out
+        balanced: opted out
+        strict: opted out
+    kiro:
+      support: user-level-only
+      key: 'IDE: Content Collection setting; CLI: ''Share Kiro content with AWS'' preference'
+      values:
+        lenient: 'off'
+        balanced: 'off'
+        strict: 'off'
+      notes: >-
+        IAM Identity Center and external-IdP users are opted out automatically; Builder ID / social users
+        must opt out themselves.
+    factory-droid:
+      support: admin-console
+      key: Contract terms
+      values:
+        lenient: opted out
+        balanced: opted out
+        strict: opted out
+    opencode:
+      support: native
+      set:
+        lenient:
+          policies:
+          - {action: integration.use, resource: 'opencode', effect: deny}
+        balanced:
+          policies:
+          - {action: integration.use, resource: 'opencode', effect: deny}
+        strict:
+          policies:
+          - {action: integration.use, resource: 'opencode', effect: deny}
+      label:
+        lenient: signed-out free tier (any connection-less OpenCode use) denied
+        balanced: signed-out free tier (any connection-less OpenCode use) denied
+        strict: signed-out free tier (any connection-less OpenCode use) denied
+      since: 2.2.3
+      notes: >-
+        Blocks the signed-out free tier, whose models may train on prompts; deny in every tier.
+        Console Privacy setting is admin console.
+    cursor:
+      support: admin-console
+      key: Privacy Mode enforcement
+      values:
+        lenient: 'on'
+        balanced: 'on'
+        strict: 'on'
+    grok-build:
+      support: admin-console
+      key: Team data controls
+      values:
+        lenient: opted out
+        balanced: opted out
+        strict: opted out
+- id: C-32
+  name: Feedback, bug-report and transcript upload off
+  category: privacy
+  intent: >-
+    Built-in feedback and bug-report flows that upload transcripts, code or logs to the vendor are off.
+  tiers:
+    lenient: 'off'
+    balanced: 'off'
+    strict: 'off'
+  harnesses:
+    claude-code:
+      support: native
+      set:
+        lenient:
+          env.DISABLE_FEEDBACK_COMMAND: '1'
+          env.CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1'
+        balanced:
+          env.DISABLE_FEEDBACK_COMMAND: '1'
+          env.CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1'
+        strict:
+          env.DISABLE_FEEDBACK_COMMAND: '1'
+          env.CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1'
+      readme: feedbackDrafts
+      notes: >-
+        /feedback uploads the transcript and code, kept 5 years and used to improve products; the survey offers
+        a one-click transcript upload. feedbackDrafts is redundant once the command is off.
+    codex:
+      support: native
+      set:
+        lenient:
+          feedback.enabled: false
+        balanced:
+          feedback.enabled: false
+        strict:
+          feedback.enabled: false
+      label:
+        lenient: /feedback uploads off
+        balanced: /feedback uploads off
+        strict: /feedback uploads off
+    gemini-cli:
+      support: not-supported
+      notes: >-
+        /bug opens a prefilled public GitHub issue on the user's action; advanced.bugCommand.urlTemplate
+        can redirect it (org-specific snippet).
+    github-copilot:
+      support: native
+      readme: EnableFeedback
+      notes: Not set; the VS Code issue reporter and surveys carry no transcript. No CLI key.
+    kiro:
+      support: not-supported
+      notes: Only the VS Code extension's user setting.
+    factory-droid:
+      support: not-supported
+      notes: No feedback key.
+    opencode:
+      support: not-supported
+      notes: V2 removed session sharing; nothing to set.
+    cursor:
+      support: admin-console
+      key: Shared transcripts / shared chats
+      values:
+        lenient: sharing off
+        balanced: sharing off
+        strict: sharing off
+    grok-build:
+      support: native
+      set:
+        lenient:
+          telemetry.trace_upload: false
+        balanced:
+          telemetry.trace_upload: false
+        strict:
+          telemetry.trace_upload: false
+      label:
+        lenient: "session trace upload to xAI off"
+        balanced: "session trace upload to xAI off"
+        strict: "session trace upload to xAI off"
+      notes: Does not affect the org's own OTel export.
+- id: C-33
+  name: Cloud session sync and sharing
+  category: privacy
+  intent: >-
+    Left at the vendor default in every tier: turning sync off breaks a large feature. The README
+    names each key as an optional privacy setting with its feature cost.
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: vendor default
+  harnesses:
+    claude-code:
+      support: not-supported
+      notes: No session sync key.
+    codex:
+      support: not-supported
+      notes: No key.
+    gemini-cli:
+      support: not-supported
+      notes: No key.
+    github-copilot:
+      support: native
+      set: {}
+      readme: CopilotSessionSync
+      notes: 'README only: CopilotSessionSync false keeps VS Code chat history off the user''s GitHub cloud
+        storage.'
+    kiro:
+      support: not-supported
+      notes: Cloud sessions are a feature, off by default for new orgs; not set.
+    factory-droid:
+      support: native
+      key: cloudSessionSync; allowSessionTitleInMetadata; allowSharedFoldersWhenSyncOff
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+      notes: >-
+        README only: cloudSessionSync false (Enterprise only) also disables /share and cross-device viewing.
+        allowSharedSessionCreation stays unset(breaks shared sessions; already false on Enterprise).
+    opencode:
+      support: not-supported
+      notes: Removed in V2.
+    cursor:
+      support: admin-console
+      key: Cloud Agents retention
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: vendor default
+      notes: 'README only: Cloud Agents retention. Transcript sharing is always-on off in C-32.'
+    grok-build:
+      support: not-supported
+      notes: "No session sync key."
+- id: C-35
+  name: Prompt and content capture in telemetry off
+  category: privacy
+  intent: >-
+    Prompt and response capture is an export to the org's own OTel, off by default everywhere. Left at
+    the vendor default; the README names the keys so an org that turns OTel on knows which ones
+    capture content.
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: vendor default
+  harnesses:
+    claude-code:
+      support: native
+      set: {}
+      readme: >-
+        env OTEL_LOG_USER_PROMPTS, OTEL_LOG_ASSISTANT_RESPONSES, OTEL_LOG_TOOL_DETAILS, OTEL_LOG_TOOL_CONTENT;
+        env OTEL_LOG_RAW_API_BODIES
+      notes: All default to off and only affect the org's own OTel export; README mention.
+    codex:
+      support: native
+      key: requirements.toml [otel] log_user_prompt; [otel] log_agent_responses
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+      notes: Both default false and only affect the org's own OTel export; README mention.
+    gemini-cli:
+      support: native
+      readme: telemetry.logPrompts
+      notes: Matters only once the org turns on its own telemetry, where it defaults to true.
+    github-copilot:
+      support: native
+      set: {}
+      readme: telemetry.capture / CopilotOtelCaptureContent
+      notes: captureContent defaults to false and only affects the org's own OTel; README mention.
+    kiro:
+      support: not-supported
+      notes: Prompt logging is an org audit feature (KGL), off by default.
+    factory-droid:
+      support: native
+      key: telemetry.logMessageContent
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+      notes: Defaults to false; org's own OTel; README mention.
+    opencode:
+      support: not-supported
+      notes: No telemetry.
+    cursor:
+      support: admin-console
+      key: 'OpenTelemetry export: conversation content opt-in'
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+    grok-build:
+      support: native
+      readme: telemetry.otel_log_user_prompts, otel_log_assistant_responses, otel_log_tool_content
+      notes: Default off and only affect the org's own OTel export; README mention.
+- id: C-37
+  name: No memory from threads that read external content
+  category: privacy
+  intent: >-
+    Memory itself is a local feature and is never set. Where a harness can keep web- or MCP-tainted threads
+    out of memory, balanced and strict do, so injected content cannot persist across sessions.
+  tiers:
+    lenient: vendor default
+    balanced: no memory from external-content threads
+    strict: no memory from external-content threads
+  harnesses:
+    claude-code:
+      support: not-supported
+      notes: No external-content scoping key; autoMemoryEnabled is a local feature and stays unset.
+    codex:
+      support: native
+      set:
+        balanced:
+          config.toml:memories.disable_on_external_context: true
+        strict:
+          config.toml:memories.disable_on_external_context: true
+      label:
+        balanced: 'default in config.toml: no memories from threads that read web or MCP content'
+        strict: 'default in config.toml: no memories from threads that read web or MCP content'
+      notes: Inert unless the user turns memories on; features.memories itself stays unset.
+    gemini-cli:
+      support: not-supported
+      notes: No scoping key; experimental.autoMemory is off by default and stays unset.
+    github-copilot:
+      support: not-supported
+      notes: No key.
+    kiro:
+      support: not-supported
+      notes: No key.
+    factory-droid:
+      support: not-supported
+      notes: No key.
+    opencode:
+      support: not-supported
+      notes: No scoping key; experimental.home_memory stays unset.
+    cursor:
+      support: not-supported
+      notes: No key.
+    grok-build:
+      support: not-supported
+      notes: No scoping key; memory.enabled and memory_v2.enabled stay unset.
+- id: C-42
+  name: Unattended automations, scheduled tasks and multi-agent missions
+  category: remote
+  intent: >-
+    Left at the vendor default in every tier. Security comes from the rules that apply inside unattended
+    work, not from disabling it.
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: vendor default
+  harnesses:
+    claude-code:
+      support: native
+      set: {}
+      readme: env CLAUDE_CODE_DISABLE_CRON; disableAgentView; disableWorkflows
+      notes: CLAUDE_CODE_DISABLE_CRON, disableAgentView and disableWorkflows stay unset.
+    codex:
+      support: native
+      key: requirements.toml [features] in_app_local_automation
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+      notes: Unset.
+    gemini-cli:
+      support: not-supported
+      notes: No such feature.
+    github-copilot:
+      support: not-supported
+      notes: No key.
+    kiro:
+      support: not-supported
+      notes: Kiro Crew only (out of scope).
+    factory-droid:
+      support: native
+      key: missionPolicy.restrictedAccess
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+      notes: Unset. C-04's strict ceiling still makes Missions unavailable as a side effect.
+    opencode:
+      support: native
+      set: {}
+      notes: Unset.
+    cursor:
+      support: not-supported
+      notes: No key.
+    grok-build:
+      support: not-supported
+      notes: Nothing written.
+- id: C-43
+  name: Browser automation
+  category: remote
+  intent: >-
+    Agent-driven browsers hold sessions and read untrusted pages. Balanced hardens their sharp edges where
+    keys exist but never removes the browser; strict turns it off.
+  tiers:
+    lenient: vendor default
+    balanced: >-
+      hardened where keys exist (isolated profile, no history or profile import, confirm sensitive actions,
+      no uploads, no full CDP); otherwise vendor default
+    strict: 'off'
+  harnesses:
+    claude-code:
+      support: native
+      set: {}
+      readme: Claude in Chrome
+      notes: >-
+        Left at the vendor default in every tier: Claude in Chrome is a user-enabled integration, not an
+        org-deployed MCP server, and it is not turned off here.
+    codex:
+      support: native
+      set:
+        balanced:
+          browser_use.allow_history_access: false
+          browser_use.allow_global_persistent_approval: false
+          in_app_browser.allow_external_browser_settings_import: false
+          features.browser_use_full_cdp_access: false
+        strict:
+          browser_use.allow_history_access: false
+          browser_use.allow_global_persistent_approval: false
+          in_app_browser.allow_external_browser_settings_import: false
+          features.browser_use_full_cdp_access: false
+          features.browser_use_external: false
+          features.browser_use: false
+      label:
+        balanced: no browser history, no site-wide always-allow, no profile import, no full CDP
+        strict: browser use off, the external browser included
+    gemini-cli:
+      support: native
+      set:
+        balanced:
+          agents.browser.sessionMode: isolated
+          agents.browser.confirmSensitiveActions: true
+          agents.browser.blockFileUploads: true
+        strict:
+          managed-settings-tools.toml:browser_agent: deny
+      superseded:
+        strict: [agents.browser.sessionMode, agents.browser.confirmSensitiveActions, agents.browser.blockFileUploads]
+      label:
+        balanced: isolated profile, sensitive actions confirmed, no file uploads
+        strict: browser agent denied
+    github-copilot:
+      support: native
+      set:
+        strict:
+          features.browserUse: false
+          policy.json:BrowserChatTools: false
+      notes: Opt-in public preview with no hardening keys, so balanced leaves it alone and strict turns it off.
+    kiro:
+      support: not-supported
+      notes: Kiro Crew only.
+    factory-droid:
+      support: not-supported
+      notes: No browser tool.
+    opencode:
+      support: native
+      set: {}
+      notes: Left at the vendor default in every tier, like Claude in Chrome.
+    cursor:
+      support: admin-console
+      key: Browser Protection; Browser Origin Allowlist
+      values:
+        lenient: vendor default
+        balanced: Browser Protection on
+        strict: Browser Protection on; Browser Origin Allowlist (org-specific)
+      notes: The origin allowlist is org-specific and would block browsing in lenient and balanced, so it is strict only.
+    grok-build:
+      support: not-supported
+      notes: "No key."
+- id: C-44
+  name: Computer use
+  category: remote
+  intent: Agent control of native desktop apps is off in strict.
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: 'off'
+  harnesses:
+    claude-code:
+      support: not-supported
+      notes: Not a CLI feature.
+    codex:
+      support: native
+      set:
+        strict:
+          features.computer_use: false
+      label:
+        strict: computer use off
+    gemini-cli:
+      support: not-supported
+      notes: No such feature.
+    github-copilot:
+      support: native
+      set:
+        strict:
+          features.computerUse: false
+    kiro:
+      support: not-supported
+      notes: No such feature.
+    factory-droid:
+      support: not-supported
+      notes: No such feature.
+    opencode:
+      support: not-supported
+      notes: No such feature.
+    cursor:
+      support: admin-console
+      key: Built-in tools (computer_use) in MCP configuration
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: 'off'
+    grok-build:
+      support: not-supported
+      notes: "No key."
+- id: C-46
+  name: Org login enforcement
+  category: identity
+  intent: >-
+    Only org accounts can sign in. Every value is org-specific, so it is a README snippet in every tier
+    and never in the files.
+  tiers:
+    lenient: README snippet
+    balanced: README snippet
+    strict: README snippet
+  harnesses:
+    claude-code:
+      support: native
+      set: {}
+      readme: forceLoginOrgUUID, forceLoginMethod, enforceAnthropicSignIn, allowedProviders (snippet)
+      notes: Set via file/MDM; until clients are >= 2.1.299 also server-side.
+    codex:
+      support: native
+      key: >-
+        requirements.toml (local only): allowed_login_methods, allowed_chatgpt_workspaces (snippet)
+      values:
+        lenient: snippet
+        balanced: snippet
+        strict: snippet
+    gemini-cli:
+      support: native
+      readme: security.auth.enforcedType
+      notes: Does not pin which Google account.
+    github-copilot:
+      support: native
+      set: {}
+      readme: forceLoginOrgs / ChatApprovedAccountOrganizations
+      notes: Device channel only; fails closed.
+    kiro:
+      support: native
+      key: rules[] signin_method + settings idc_* / external_idp_* (snippet)
+      values:
+        lenient: snippet
+        balanced: snippet
+        strict: snippet
+      notes: signin_method rules are README snippet only.
+    factory-droid:
+      support: admin-console
+      key: SSO, SCIM, domain verification
+      values:
+        lenient: snippet
+        balanced: snippet
+        strict: snippet
+      notes: No client key; the system file applies to whoever is signed in.
+    opencode:
+      support: native
+      set: {}
+      readme: policies integration.connect / integration.use 'opencode#<org_id>'
+    cursor:
+      support: user-level-only
+      key: >-
+        policy.json: AllowedTeamId (snippet)
+      values:
+        lenient: snippet
+        balanced: snippet
+        strict: snippet
+      notes: AllowedTeamId (singular, comma-separated team IDs) is the only documented sign-in key.
+    grok-build:
+      support: native
+      readme: auth.force_login_team_uuid, auth.disable_api_key_auth (snippet)
+- id: C-47
+  name: Personal model keys and custom providers
+  category: identity
+  intent: >-
+    Users cannot route org code to their own model endpoints with personal keys (strict, where a generic
+    key exists).
+  tiers:
+    lenient: vendor default
+    balanced: vendor default
+    strict: off where a generic key exists
+  harnesses:
+    claude-code:
+      support: native
+      set: {}
+      readme: allowedProviders (org-specific snippet)
+    codex:
+      support: native
+      key: 'requirements.toml: model_provider (org-specific snippet)'
+      values:
+        lenient: snippet
+        balanced: snippet
+        strict: snippet
+    gemini-cli:
+      support: not-supported
+      notes: Env GOOGLE_GEMINI_BASE_URL redirects traffic; C-07 stops repo .env from setting it.
+    github-copilot:
+      support: not-supported
+      notes: forceLoginOrgs also refuses BYOK (C-46).
+    kiro:
+      support: not-supported
+      notes: No key.
+    factory-droid:
+      support: native
+      set:
+        strict:
+          modelPolicy.allowCustomModels: false
+    opencode:
+      support: native
+      set: {}
+      readme: policies provider.use
+    cursor:
+      support: admin-console
+      key: Personal API keys (BYOK)
+      values:
+        lenient: vendor default
+        balanced: vendor default
+        strict: 'off'
+    grok-build:
+      support: native
+      readme: auth.disable_api_key_auth, models.allowed_models (org-specific snippet)
+- id: C-48
+  name: Auto-updater locked on
+  category: updates
+  intent: >-
+    Updates are how CVE fixes arrive. Keep the updater on and stop users from turning it off where a key
+    allows.
+  tiers:
+    lenient: on (locked)
+    balanced: on (locked)
+    strict: on (locked)
+  harnesses:
+    claude-code:
+      support: not-supported
+      notes: >-
+        No key locks updates on. Files must never set DISABLE_AUTOUPDATER, DISABLE_UPDATES or CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC.
+        Package-manager installs do not self-update. The README states the version each release was checked
+        against.
+    codex:
+      support: native
+      set:
+        lenient:
+          features.in_app_updates: true
+        balanced:
+          features.in_app_updates: true
+        strict:
+          features.in_app_updates: true
+      label:
+        lenient: desktop updater locked on
+        balanced: desktop updater locked on
+        strict: desktop updater locked on
+      readme: check_for_update_on_startup
+      notes: >-
+        check_for_update_on_startup is not set: it only notifies, and CLI upgrades go through the package
+        manager.
+    gemini-cli:
+      support: native
+      set:
+        lenient:
+          general.enableAutoUpdate: true
+          general.enableAutoUpdateNotification: true
+        balanced:
+          general.enableAutoUpdate: true
+          general.enableAutoUpdateNotification: true
+        strict:
+          general.enableAutoUpdate: true
+          general.enableAutoUpdateNotification: true
+      notes: Does not update Homebrew, npx/pnpx/bunx or root-owned npm installs.
+    github-copilot:
+      support: native
+      set:
+        lenient:
+          policy.json:UpdateMode: default
+        balanced:
+          policy.json:UpdateMode: default
+        strict:
+          policy.json:UpdateMode: default
+      label:
+        lenient: VS Code updates on (locked); the Copilot CLI has no managed update key
+        balanced: VS Code updates on (locked); the Copilot CLI has no managed update key
+        strict: VS Code updates on (locked); the Copilot CLI has no managed update key
+      notes: Copilot CLI has no managed auto-update key.
+    kiro:
+      support: not-supported
+      notes: >-
+        Only disabling or redirecting is possible (UpdateMode / UpdateUrl OS policies); never set UpdateMode
+        none.
+    factory-droid:
+      support: native
+      set:
+        lenient:
+          disableAutoUpdate: false
+        balanced:
+          disableAutoUpdate: false
+        strict:
+          disableAutoUpdate: false
+      since: 0.148.0
+      notes: Writes the default so the org value is locked against a user turning updates off.
+    opencode:
+      support: user-level-only
+      set: {}
+      readme: update (read only from the user's global config)
+      notes: A managed 'update' value is ignored.
+    cursor:
+      support: user-level-only
+      set:
+        lenient:
+          policy.json:UpdateMode: default
+        balanced:
+          policy.json:UpdateMode: default
+        strict:
+          policy.json:UpdateMode: default
+      notes: >-
+        Device policy (MDM-enforceable on macOS/Windows). Non-admin macOS fleets may need MDM-driven updates
+        instead.
+    grok-build:
+      support: native
+      set:
+        lenient:
+          cli.auto_update: true
+        balanced:
+          cli.auto_update: true
+        strict:
+          cli.auto_update: true
+      label:
+        lenient: "auto-update locked on"
+        balanced: "auto-update locked on"
+        strict: "auto-update locked on"
+      notes: Locks the secure value against env and CLI overrides.
+- id: C-49
+  name: Release channel at vendor default
+  category: updates
+  intent: Do not pin a release channel.
+  tiers:
+    lenient: vendor default (unset)
+    balanced: vendor default (unset)
+    strict: vendor default (unset)
+  harnesses:
+    claude-code:
+      support: native
+      set: {}
+      readme: autoUpdatesChannel
+    codex:
+      support: built-in
+      key: (no channel key)
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+    gemini-cli:
+      support: built-in
+      key: (no channel key)
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+    github-copilot:
+      support: built-in
+      set: {}
+    kiro:
+      support: built-in
+      key: (no channel key)
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+    factory-droid:
+      support: built-in
+      key: (no channel key)
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+    opencode:
+      support: built-in
+      set: {}
+    cursor:
+      support: user-level-only
+      key: 'cli-config.json: channel'
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+    grok-build:
+      support: built-in
+      key: (no channel key)
+      values:
+        lenient: unset
+        balanced: unset
+        strict: unset
+- id: C-51
+  name: Outbound secret scanning of commits and pushes
+  category: sandbox
+  intent: >-
+    A built-in scan blocks a commit or push made through the agent when the diff contains a secret.
+  tiers:
+    lenient: 'on'
+    balanced: 'on'
+    strict: 'on'
+  harnesses:
+    claude-code:
+      support: not-supported
+      notes: No built-in diff secret scan.
+    codex:
+      support: not-supported
+      notes: No built-in diff secret scan.
+    gemini-cli:
+      support: not-supported
+      notes: No built-in diff secret scan.
+    github-copilot:
+      support: not-supported
+      notes: No agent-side key; forge push protection is a repository/org setting outside agent config.
+    kiro:
+      support: not-supported
+      notes: No built-in diff secret scan.
+    factory-droid:
+      support: native
+      set:
+        lenient:
+          enableDroidShield: true
+        balanced:
+          enableDroidShield: true
+        strict:
+          enableDroidShield: true
+      notes: >-
+        Droid Shield scans git commit / git push diffs run through Droid and blocks on findings. Default true;
+        a user can toggle it in /settings, so every tier locks it (secure lock).
+    opencode:
+      support: not-supported
+      notes: No built-in diff secret scan.
+    cursor:
+      support: not-supported
+      notes: No built-in diff secret scan.
+    grok-build:
+      support: not-supported
+      notes: "No built-in diff secret scan."
+- id: C-52
+  name: Approval gates on deletions, outside-workspace edits and agent config kept on
+  category: autonomy
+  intent: >-
+    Vendor protections that keep file deletions, edits outside the workspace and agent edits to its own
+    permission config behind approval stay on in every tier.
+  tiers:
+    lenient: on (locked where possible)
+    balanced: on (locked where possible)
+    strict: on (locked where possible)
+  harnesses:
+    claude-code:
+      support: not-supported
+      notes: No separate key; settings files are protected paths.
+    codex:
+      support: not-supported
+      notes: No separate key.
+    gemini-cli:
+      support: not-supported
+      notes: No separate key.
+    github-copilot:
+      support: not-supported
+      notes: No separate key.
+    kiro:
+      support: not-supported
+      notes: No separate key; Kiro write-protects .kiro/ via file tools.
+    factory-droid:
+      support: not-supported
+      notes: No separate key.
+    opencode:
+      support: not-supported
+      notes: No separate key.
+    cursor:
+      # https://cursor.com/docs/enterprise/llm-safety-and-controls
+      support: admin-console
+      key: .cursor Directory Protection (team dashboard, Enterprise)
+      values:
+        lenient: 'on'
+        balanced: 'on'
+        strict: 'on'
+      notes: >-
+        Agents need approval to modify .cursor/. File-Deletion and External-File Protection have no
+        documented admin lock, so they are not listed.
+    grok-build:
+      support: not-supported
+      notes: No separate key.

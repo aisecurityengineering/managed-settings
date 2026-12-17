@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/google-gemini/gemini-cli/main/schemas/settings.schema.json",
+  "security": {
+    "disableYoloMode": true,
+    "folderTrust": {
+      "enabled": true
+    }
+  },
+  "advanced": {
+    "ignoreLocalEnv": true
+  },
+  "agents": {
+    "browser": {
+      "sessionMode": "isolated",
+      "confirmSensitiveActions": true,
+      "blockFileUploads": true
+    }
+  },
+  "general": {
+    "enableAutoUpdate": true,
+    "enableAutoUpdateNotification": true
+  }
+}

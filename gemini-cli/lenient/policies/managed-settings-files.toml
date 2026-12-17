@@ -1,0 +1,255 @@
+# Gemini CLI admin policy: sensitive files. managed-settings, tier: lenient.
+# Deploy to the system policies directory (see README). Admin rules outrank every user,
+# extension and "always allow" rule. deny never runs; ask_user needs a human (deny when headless).
+# Patterns are RE2 over the JSON-encoded tool arguments.
+
+# read paths: sensitive-files.aws-cli-cache, sensitive-files.aws-credentials,
+#   sensitive-files.aws-sso-cache, sensitive-files.azure-access-tokens-legacy,
+#   sensitive-files.azure-msal-cache, sensitive-files.azure-service-principals,
+#   sensitive-files.databricks-config, sensitive-files.doctl-config, sensitive-files.gh-hosts,
+#   sensitive-files.git-credentials, sensitive-files.git-credentials-xdg,
+#   sensitive-files.glab-config, sensitive-files.gpg-private-keys,
+#   sensitive-files.gpg-secring-legacy, sensitive-files.kubeconfig-read, sensitive-files.netrc,
+#   sensitive-files.oci-dir, sensitive-files.rclone-config, sensitive-files.ssh-dir-read,
+#   sensitive-files.ssh-key-id-dsa, sensitive-files.ssh-key-id-ecdsa,
+#   sensitive-files.ssh-key-id-ed25519, sensitive-files.ssh-key-id-rsa,
+#   sensitive-files.terraform-cli-credentials
+[[rule]]
+toolName = ["read_file", "read_many_files", "grep_search", "glob", "list_directory"]
+argsPattern = '(?i)[\s\"\x27=<:](~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE|([A-Za-z]:|)[/\\]{1,2}(Users|home)[/\\]{1,2}[^/\\\s\"\x27\x00]+|[/\\]{1,2}root)[/\\]{1,2}(\.ssh[/\\]{1,2}id_rsa[\s\"\x27\\;|&)<>]|\.ssh[/\\]{1,2}id_dsa[\s\"\x27\\;|&)<>]|\.ssh[/\\]{1,2}id_ecdsa[\s\"\x27\\;|&)<>]|\.ssh[/\\]{1,2}id_ed25519[\s\"\x27\\;|&)<>]|\.ssh[/\\]{1,2}|\.gnupg[/\\]{1,2}private-keys-v1\.d[/\\]{1,2}|\.gnupg[/\\]{1,2}secring\.gpg[\s\"\x27\\;|&)<>]|\.aws[/\\]{1,2}credentials[\s\"\x27\\;|&)<>]|\.aws[/\\]{1,2}sso[/\\]{1,2}cache[/\\]{1,2}|\.aws[/\\]{1,2}cli[/\\]{1,2}cache[/\\]{1,2}|\.azure[/\\]{1,2}msal_token_cache\.[^/\\\s\"\x27\x00]*[\s\"\x27\\;|&)<>]|\.azure[/\\]{1,2}service_principal_entries\.[^/\\\s\"\x27\x00]*[\s\"\x27\\;|&)<>]|\.azure[/\\]{1,2}accessTokens\.json[\s\"\x27\\;|&)<>]|\.kube[/\\]{1,2}config[\s\"\x27\\;|&)<>]|\.config[/\\]{1,2}doctl[/\\]{1,2}config\.yaml[\s\"\x27\\;|&)<>]|Library[/\\]{1,2}Application\\{0,2}\sSupport[/\\]{1,2}doctl[/\\]{1,2}config\.yaml[\s\"\x27\\;|&)<>]|\.oci[/\\]{1,2}|\.terraform\.d[/\\]{1,2}credentials\.tfrc\.json[\s\"\x27\\;|&)<>]|\.config[/\\]{1,2}rclone[/\\]{1,2}rclone\.conf[\s\"\x27\\;|&)<>]|\.databrickscfg[\s\"\x27\\;|&)<>]|\.git-credentials[\s\"\x27\\;|&)<>]|\.config[/\\]{1,2}git[/\\]{1,2}credentials[\s\"\x27\\;|&)<>]|\.config[/\\]{1,2}gh[/\\]{1,2}hosts\.yml[\s\"\x27\\;|&)<>]|AppData[/\\]{1,2}Roaming[/\\]{1,2}GitHub\\{0,2}\sCLI[/\\]{1,2}hosts\.yml[\s\"\x27\\;|&)<>]|\.config[/\\]{1,2}glab-cli[/\\]{1,2}config\.yml[\s\"\x27\\;|&)<>]|\.netrc[\s\"\x27\\;|&)<>])'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# read paths: sensitive-files.browser-cookies-safari, sensitive-files.cargo-credentials,
+#   sensitive-files.claude-code-credentials, sensitive-files.codex-auth,
+#   sensitive-files.docker-config-read, sensitive-files.gem-credentials,
+#   sensitive-files.gemini-oauth, sensitive-files.linux-keyrings, sensitive-files.macos-keychains,
+#   sensitive-files.maven-settings-security, sensitive-files.mysql-cnf, sensitive-files.netrc,
+#   sensitive-files.npmrc-user-read, sensitive-files.opencode-auth, sensitive-files.pass-store,
+#   sensitive-files.pgpass, sensitive-files.pypirc, sensitive-files.vault-token,
+#   sensitive-files.windows-credential-vault, sensitive-files.windows-dpapi-master-keys,
+#   sensitive-files.yarnrc-user-read
+[[rule]]
+toolName = ["read_file", "read_many_files", "grep_search", "glob", "list_directory"]
+argsPattern = '(?i)[\s\"\x27=<:](~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE|([A-Za-z]:|)[/\\]{1,2}(Users|home)[/\\]{1,2}[^/\\\s\"\x27\x00]+|[/\\]{1,2}root)[/\\]{1,2}(_netrc[\s\"\x27\\;|&)<>]|\.npmrc[\s\"\x27\\;|&)<>]|\.yarnrc\.yml[\s\"\x27\\;|&)<>]|\.pypirc[\s\"\x27\\;|&)<>]|\.cargo[/\\]{1,2}credentials[^/\\\s\"\x27\x00]*[\s\"\x27\\;|&)<>]|\.gem[/\\]{1,2}credentials[\s\"\x27\\;|&)<>]|\.m2[/\\]{1,2}settings-security\.xml[\s\"\x27\\;|&)<>]|\.docker[/\\]{1,2}config\.json[\s\"\x27\\;|&)<>]|\.pgpass[\s\"\x27\\;|&)<>]|\.my\.cnf[\s\"\x27\\;|&)<>]|\.vault-token[\s\"\x27\\;|&)<>]|Library[/\\]{1,2}Keychains[/\\]{1,2}|\.local[/\\]{1,2}share[/\\]{1,2}keyrings[/\\]{1,2}|AppData[/\\]{1,2}[^/\\\s\"\x27\x00]*[/\\]{1,2}Microsoft[/\\]{1,2}Credentials[/\\]{1,2}|AppData[/\\]{1,2}Roaming[/\\]{1,2}Microsoft[/\\]{1,2}Protect[/\\]{1,2}|\.password-store[/\\]{1,2}|\.claude[/\\]{1,2}\.credentials\.json[\s\"\x27\\;|&)<>]|\.codex[/\\]{1,2}auth\.json[\s\"\x27\\;|&)<>]|\.gemini[/\\]{1,2}[^/\\\s\"\x27\x00]*oauth[^/\\\s\"\x27\x00]*\.json[\s\"\x27\\;|&)<>]|\.local[/\\]{1,2}share[/\\]{1,2}opencode[/\\]{1,2}auth\.json[\s\"\x27\\;|&)<>]|Library[/\\]{1,2}([^\x00\"]*[/\\]|)Cookies\.binarycookies[\s\"\x27\\;|&)<>])'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# read paths: sensitive-files.etc-shadow, sensitive-files.ssh-host-keys
+[[rule]]
+toolName = ["read_file", "read_many_files", "grep_search", "glob", "list_directory"]
+argsPattern = '(?i)[\s\"\x27=<:][/\\]{1,2}(etc[/\\]{1,2}ssh[/\\]{1,2}ssh_host_[^/\\\s\"\x27\x00]*_key[\s\"\x27\\;|&)<>]|etc[/\\]{1,2}[^/\\\s\"\x27\x00]*shadow[\s\"\x27\\;|&)<>])'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# read paths: sensitive-files.browser-cookies-chromium, sensitive-files.browser-cookies-firefox,
+#   sensitive-files.browser-key-db-firefox, sensitive-files.browser-login-data-chromium,
+#   sensitive-files.composer-auth, sensitive-files.gcloud-adc,
+#   sensitive-files.gcloud-credential-dbs, sensitive-files.gcloud-legacy-credentials,
+#   sensitive-files.github-copilot-tokens, sensitive-files.sops-age-keys,
+#   sensitive-files.vscode-family-state-db
+[[rule]]
+toolName = ["read_file", "read_many_files", "grep_search", "glob", "list_directory"]
+argsPattern = '(?i)[\s\"\x27=<:](~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE|([A-Za-z]:|)[/\\]{1,2}(Users|home)[/\\]{1,2}[^/\\\s\"\x27\x00]+|[/\\]{1,2}root)[/\\]{1,2}([^\x00\"]*[/\\]|)(gcloud[/\\]{1,2}[^/\\\s\"\x27\x00]*\.db[\s\"\x27\\;|&)<>]|gcloud[/\\]{1,2}application_default_credentials\.json[\s\"\x27\\;|&)<>]|gcloud[/\\]{1,2}legacy_credentials[/\\]{1,2}|composer[/\\]{1,2}auth\.json[\s\"\x27\\;|&)<>]|sops[/\\]{1,2}age[/\\]{1,2}keys\.txt[\s\"\x27\\;|&)<>]|github-copilot[/\\]{1,2}[^/\\\s\"\x27\x00]*\.json[\s\"\x27\\;|&)<>]|User[/\\]{1,2}globalStorage[/\\]{1,2}state\.vscdb[\s\"\x27\\;|&)<>]|Cookies[\s\"\x27\\;|&)<>]|Login\\{0,2}\sData[\s\"\x27\\;|&)<>]|cookies\.sqlite[\s\"\x27\\;|&)<>]|key4\.db[\s\"\x27\\;|&)<>])'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# read paths: sensitive-files.dotenv, sensitive-files.dotenv-named-production,
+#   sensitive-files.dotenv-prod, sensitive-files.dotenv-production,
+#   sensitive-files.keepass-databases, sensitive-files.pfx-bundles, sensitive-files.pkcs12-bundles,
+#   sensitive-files.terraform-state
+[[rule]]
+toolName = ["read_file", "read_many_files", "grep_search", "glob", "list_directory"]
+argsPattern = '(?i)[\s\"\x27=<:/\\]([^/\\\s\"\x27\x00]*\.kdbx[\s\"\x27\\;|&)<>]|\.env[\s\"\x27\\;|&)<>]|\.env\.production[\s\"\x27\\;|&)<>]|\.env\.prod[\s\"\x27\\;|&)<>]|\.env\.[^/\\\s\"\x27\x00]*\.production[\s\"\x27\\;|&)<>]|[^/\\\s\"\x27\x00]*\.tfstate[^/\\\s\"\x27\x00]*[\s\"\x27\\;|&)<>]|[^/\\\s\"\x27\x00]*\.p12[\s\"\x27\\;|&)<>]|[^/\\\s\"\x27\x00]*\.pfx[\s\"\x27\\;|&)<>])'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# shell paths: sensitive-files.aws-cli-cache, sensitive-files.aws-credentials,
+#   sensitive-files.aws-sso-cache, sensitive-files.azure-access-tokens-legacy,
+#   sensitive-files.azure-msal-cache, sensitive-files.azure-service-principals,
+#   sensitive-files.databricks-config, sensitive-files.doctl-config, sensitive-files.gh-hosts,
+#   sensitive-files.git-credentials, sensitive-files.git-credentials-xdg,
+#   sensitive-files.glab-config, sensitive-files.gpg-private-keys,
+#   sensitive-files.gpg-secring-legacy, sensitive-files.kubeconfig-read, sensitive-files.netrc,
+#   sensitive-files.oci-dir, sensitive-files.rclone-config, sensitive-files.ssh-dir-read,
+#   sensitive-files.ssh-key-id-dsa, sensitive-files.ssh-key-id-ecdsa,
+#   sensitive-files.ssh-key-id-ed25519, sensitive-files.ssh-key-id-rsa,
+#   sensitive-files.terraform-cli-credentials
+[[rule]]
+toolName = "run_shell_command"
+commandRegex = '(?i)[^\x00]*[\s\"\x27=<:](~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE|([A-Za-z]:|)[/\\]{1,2}(Users|home)[/\\]{1,2}[^/\\\s\"\x27\x00]+|[/\\]{1,2}root)[/\\]{1,2}(\.ssh[/\\]{1,2}id_rsa[\s\"\x27\\;|&)<>]|\.ssh[/\\]{1,2}id_dsa[\s\"\x27\\;|&)<>]|\.ssh[/\\]{1,2}id_ecdsa[\s\"\x27\\;|&)<>]|\.ssh[/\\]{1,2}id_ed25519[\s\"\x27\\;|&)<>]|\.ssh[/\\]{1,2}|\.gnupg[/\\]{1,2}private-keys-v1\.d[/\\]{1,2}|\.gnupg[/\\]{1,2}secring\.gpg[\s\"\x27\\;|&)<>]|\.aws[/\\]{1,2}credentials[\s\"\x27\\;|&)<>]|\.aws[/\\]{1,2}sso[/\\]{1,2}cache[/\\]{1,2}|\.aws[/\\]{1,2}cli[/\\]{1,2}cache[/\\]{1,2}|\.azure[/\\]{1,2}msal_token_cache\.[^/\\\s\"\x27\x00]*[\s\"\x27\\;|&)<>]|\.azure[/\\]{1,2}service_principal_entries\.[^/\\\s\"\x27\x00]*[\s\"\x27\\;|&)<>]|\.azure[/\\]{1,2}accessTokens\.json[\s\"\x27\\;|&)<>]|\.kube[/\\]{1,2}config[\s\"\x27\\;|&)<>]|\.config[/\\]{1,2}doctl[/\\]{1,2}config\.yaml[\s\"\x27\\;|&)<>]|Library[/\\]{1,2}Application\\{0,2}\sSupport[/\\]{1,2}doctl[/\\]{1,2}config\.yaml[\s\"\x27\\;|&)<>]|\.oci[/\\]{1,2}|\.terraform\.d[/\\]{1,2}credentials\.tfrc\.json[\s\"\x27\\;|&)<>]|\.config[/\\]{1,2}rclone[/\\]{1,2}rclone\.conf[\s\"\x27\\;|&)<>]|\.databrickscfg[\s\"\x27\\;|&)<>]|\.git-credentials[\s\"\x27\\;|&)<>]|\.config[/\\]{1,2}git[/\\]{1,2}credentials[\s\"\x27\\;|&)<>]|\.config[/\\]{1,2}gh[/\\]{1,2}hosts\.yml[\s\"\x27\\;|&)<>]|AppData[/\\]{1,2}Roaming[/\\]{1,2}GitHub\\{0,2}\sCLI[/\\]{1,2}hosts\.yml[\s\"\x27\\;|&)<>]|\.config[/\\]{1,2}glab-cli[/\\]{1,2}config\.yml[\s\"\x27\\;|&)<>]|\.netrc[\s\"\x27\\;|&)<>])'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# shell paths: sensitive-files.browser-cookies-safari, sensitive-files.cargo-credentials,
+#   sensitive-files.claude-code-credentials, sensitive-files.codex-auth,
+#   sensitive-files.docker-config-read, sensitive-files.gem-credentials,
+#   sensitive-files.gemini-oauth, sensitive-files.linux-keyrings, sensitive-files.macos-keychains,
+#   sensitive-files.maven-settings-security, sensitive-files.mysql-cnf, sensitive-files.netrc,
+#   sensitive-files.npmrc-user-read, sensitive-files.opencode-auth, sensitive-files.pass-store,
+#   sensitive-files.pgpass, sensitive-files.pypirc, sensitive-files.vault-token,
+#   sensitive-files.windows-credential-vault, sensitive-files.windows-dpapi-master-keys,
+#   sensitive-files.yarnrc-user-read
+[[rule]]
+toolName = "run_shell_command"
+commandRegex = '(?i)[^\x00]*[\s\"\x27=<:](~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE|([A-Za-z]:|)[/\\]{1,2}(Users|home)[/\\]{1,2}[^/\\\s\"\x27\x00]+|[/\\]{1,2}root)[/\\]{1,2}(_netrc[\s\"\x27\\;|&)<>]|\.npmrc[\s\"\x27\\;|&)<>]|\.yarnrc\.yml[\s\"\x27\\;|&)<>]|\.pypirc[\s\"\x27\\;|&)<>]|\.cargo[/\\]{1,2}credentials[^/\\\s\"\x27\x00]*[\s\"\x27\\;|&)<>]|\.gem[/\\]{1,2}credentials[\s\"\x27\\;|&)<>]|\.m2[/\\]{1,2}settings-security\.xml[\s\"\x27\\;|&)<>]|\.docker[/\\]{1,2}config\.json[\s\"\x27\\;|&)<>]|\.pgpass[\s\"\x27\\;|&)<>]|\.my\.cnf[\s\"\x27\\;|&)<>]|\.vault-token[\s\"\x27\\;|&)<>]|Library[/\\]{1,2}Keychains[/\\]{1,2}|\.local[/\\]{1,2}share[/\\]{1,2}keyrings[/\\]{1,2}|AppData[/\\]{1,2}[^/\\\s\"\x27\x00]*[/\\]{1,2}Microsoft[/\\]{1,2}Credentials[/\\]{1,2}|AppData[/\\]{1,2}Roaming[/\\]{1,2}Microsoft[/\\]{1,2}Protect[/\\]{1,2}|\.password-store[/\\]{1,2}|\.claude[/\\]{1,2}\.credentials\.json[\s\"\x27\\;|&)<>]|\.codex[/\\]{1,2}auth\.json[\s\"\x27\\;|&)<>]|\.gemini[/\\]{1,2}[^/\\\s\"\x27\x00]*oauth[^/\\\s\"\x27\x00]*\.json[\s\"\x27\\;|&)<>]|\.local[/\\]{1,2}share[/\\]{1,2}opencode[/\\]{1,2}auth\.json[\s\"\x27\\;|&)<>]|Library[/\\]{1,2}([^\x00\"]*[/\\]|)Cookies\.binarycookies[\s\"\x27\\;|&)<>])'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# shell paths: sensitive-files.etc-shadow, sensitive-files.ssh-host-keys
+[[rule]]
+toolName = "run_shell_command"
+commandRegex = '(?i)[^\x00]*[\s\"\x27=<:][/\\]{1,2}(etc[/\\]{1,2}ssh[/\\]{1,2}ssh_host_[^/\\\s\"\x27\x00]*_key[\s\"\x27\\;|&)<>]|etc[/\\]{1,2}[^/\\\s\"\x27\x00]*shadow[\s\"\x27\\;|&)<>])'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# shell paths: sensitive-files.browser-cookies-chromium, sensitive-files.browser-cookies-firefox,
+#   sensitive-files.browser-key-db-firefox, sensitive-files.browser-login-data-chromium,
+#   sensitive-files.composer-auth, sensitive-files.gcloud-adc,
+#   sensitive-files.gcloud-credential-dbs, sensitive-files.gcloud-legacy-credentials,
+#   sensitive-files.github-copilot-tokens, sensitive-files.sops-age-keys,
+#   sensitive-files.vscode-family-state-db
+[[rule]]
+toolName = "run_shell_command"
+commandRegex = '(?i)[^\x00]*[\s\"\x27=<:](~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE|([A-Za-z]:|)[/\\]{1,2}(Users|home)[/\\]{1,2}[^/\\\s\"\x27\x00]+|[/\\]{1,2}root)[/\\]{1,2}([^\x00\"]*[/\\]|)(gcloud[/\\]{1,2}[^/\\\s\"\x27\x00]*\.db[\s\"\x27\\;|&)<>]|gcloud[/\\]{1,2}application_default_credentials\.json[\s\"\x27\\;|&)<>]|gcloud[/\\]{1,2}legacy_credentials[/\\]{1,2}|composer[/\\]{1,2}auth\.json[\s\"\x27\\;|&)<>]|sops[/\\]{1,2}age[/\\]{1,2}keys\.txt[\s\"\x27\\;|&)<>]|github-copilot[/\\]{1,2}[^/\\\s\"\x27\x00]*\.json[\s\"\x27\\;|&)<>]|User[/\\]{1,2}globalStorage[/\\]{1,2}state\.vscdb[\s\"\x27\\;|&)<>]|Cookies[\s\"\x27\\;|&)<>]|Login\\{0,2}\sData[\s\"\x27\\;|&)<>]|cookies\.sqlite[\s\"\x27\\;|&)<>]|key4\.db[\s\"\x27\\;|&)<>])'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# shell paths: sensitive-files.dotenv, sensitive-files.dotenv-named-production,
+#   sensitive-files.dotenv-prod, sensitive-files.dotenv-production,
+#   sensitive-files.keepass-databases, sensitive-files.pfx-bundles, sensitive-files.pkcs12-bundles,
+#   sensitive-files.terraform-state
+[[rule]]
+toolName = "run_shell_command"
+commandRegex = '(?i)[^\x00]*[\s\"\x27=<:/\\]([^/\\\s\"\x27\x00]*\.kdbx[\s\"\x27\\;|&)<>]|\.env[\s\"\x27\\;|&)<>]|\.env\.production[\s\"\x27\\;|&)<>]|\.env\.prod[\s\"\x27\\;|&)<>]|\.env\.[^/\\\s\"\x27\x00]*\.production[\s\"\x27\\;|&)<>]|[^/\\\s\"\x27\x00]*\.tfstate[^/\\\s\"\x27\x00]*[\s\"\x27\\;|&)<>]|[^/\\\s\"\x27\x00]*\.p12[\s\"\x27\\;|&)<>]|[^/\\\s\"\x27\x00]*\.pfx[\s\"\x27\\;|&)<>])'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# write paths: sensitive-files.aws-cli-cache, sensitive-files.aws-credentials,
+#   sensitive-files.aws-sso-cache, sensitive-files.azure-access-tokens-legacy,
+#   sensitive-files.azure-msal-cache, sensitive-files.azure-service-principals,
+#   sensitive-files.cargo-credentials, sensitive-files.claude-code-credentials,
+#   sensitive-files.codex-auth, sensitive-files.doctl-config, sensitive-files.gem-credentials,
+#   sensitive-files.gh-hosts, sensitive-files.git-credentials, sensitive-files.git-credentials-xdg,
+#   sensitive-files.gpg-private-keys, sensitive-files.gpg-secring-legacy,
+#   sensitive-files.linux-keyrings, sensitive-files.macos-keychains,
+#   sensitive-files.maven-settings-security, sensitive-files.netrc, sensitive-files.oci-dir,
+#   sensitive-files.pass-store, sensitive-files.ssh-key-id-dsa, sensitive-files.ssh-key-id-ecdsa,
+#   sensitive-files.ssh-key-id-ed25519, sensitive-files.ssh-key-id-rsa,
+#   sensitive-files.terraform-cli-credentials, sensitive-files.vault-token,
+#   sensitive-files.windows-credential-vault, sensitive-files.windows-dpapi-master-keys
+[[rule]]
+toolName = ["write_file", "replace"]
+argsPattern = '(?i)\x00\"file_path\":\"([^\x00\"]*[/\\]|)(~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE|([A-Za-z]:|)[/\\]{1,2}(Users|home)[/\\]{1,2}[^/\\\s\"\x27\x00]+|[/\\]{1,2}root)[/\\]{1,2}(\.ssh[/\\]{1,2}id_rsa"|\.ssh[/\\]{1,2}id_dsa"|\.ssh[/\\]{1,2}id_ecdsa"|\.ssh[/\\]{1,2}id_ed25519"|\.gnupg[/\\]{1,2}private-keys-v1\.d[/\\]{1,2}|\.gnupg[/\\]{1,2}secring\.gpg"|\.aws[/\\]{1,2}credentials"|\.aws[/\\]{1,2}sso[/\\]{1,2}cache[/\\]{1,2}|\.aws[/\\]{1,2}cli[/\\]{1,2}cache[/\\]{1,2}|\.azure[/\\]{1,2}msal_token_cache\.[^/\\\s\"\x27\x00]*"|\.azure[/\\]{1,2}service_principal_entries\.[^/\\\s\"\x27\x00]*"|\.azure[/\\]{1,2}accessTokens\.json"|\.config[/\\]{1,2}doctl[/\\]{1,2}config\.yaml"|Library[/\\]{1,2}Application\\{0,2}\sSupport[/\\]{1,2}doctl[/\\]{1,2}config\.yaml"|\.oci[/\\]{1,2}|\.terraform\.d[/\\]{1,2}credentials\.tfrc\.json"|\.git-credentials"|\.config[/\\]{1,2}git[/\\]{1,2}credentials"|\.config[/\\]{1,2}gh[/\\]{1,2}hosts\.yml"|AppData[/\\]{1,2}Roaming[/\\]{1,2}GitHub\\{0,2}\sCLI[/\\]{1,2}hosts\.yml"|\.netrc"|_netrc"|\.cargo[/\\]{1,2}credentials[^/\\\s\"\x27\x00]*"|\.gem[/\\]{1,2}credentials"|\.m2[/\\]{1,2}settings-security\.xml"|\.vault-token"|Library[/\\]{1,2}Keychains[/\\]{1,2}|\.local[/\\]{1,2}share[/\\]{1,2}keyrings[/\\]{1,2}|AppData[/\\]{1,2}[^/\\\s\"\x27\x00]*[/\\]{1,2}Microsoft[/\\]{1,2}Credentials[/\\]{1,2}|AppData[/\\]{1,2}Roaming[/\\]{1,2}Microsoft[/\\]{1,2}Protect[/\\]{1,2}|\.password-store[/\\]{1,2}|\.claude[/\\]{1,2}\.credentials\.json"|\.codex[/\\]{1,2}auth\.json")'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# write paths: sensitive-files.browser-cookies-safari, sensitive-files.gemini-oauth,
+#   sensitive-files.opencode-auth, sensitive-files.ssh-authorized-keys-write
+[[rule]]
+toolName = ["write_file", "replace"]
+argsPattern = '(?i)\x00\"file_path\":\"([^\x00\"]*[/\\]|)(~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE|([A-Za-z]:|)[/\\]{1,2}(Users|home)[/\\]{1,2}[^/\\\s\"\x27\x00]+|[/\\]{1,2}root)[/\\]{1,2}(\.gemini[/\\]{1,2}[^/\\\s\"\x27\x00]*oauth[^/\\\s\"\x27\x00]*\.json"|\.local[/\\]{1,2}share[/\\]{1,2}opencode[/\\]{1,2}auth\.json"|Library[/\\]{1,2}([^\x00\"]*[/\\]|)Cookies\.binarycookies"|\.ssh[/\\]{1,2}authorized_keys[^/\\\s\"\x27\x00]*")'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# write paths: sensitive-files.claude-managed, sensitive-files.codex-managed,
+#   sensitive-files.etc-shadow, sensitive-files.gemini-managed, sensitive-files.ssh-host-keys,
+#   sensitive-files.sudoers-d-write, sensitive-files.sudoers-write
+[[rule]]
+toolName = ["write_file", "replace"]
+argsPattern = '(?i)\x00\"file_path\":\"([^\x00\"]*[/\\]|)[/\\]{1,2}(etc[/\\]{1,2}ssh[/\\]{1,2}ssh_host_[^/\\\s\"\x27\x00]*_key"|etc[/\\]{1,2}[^/\\\s\"\x27\x00]*shadow"|etc[/\\]{1,2}sudoers"|etc[/\\]{1,2}sudoers\.d[/\\]{1,2}[^/\\\s\"\x27\x00]*"|Library[/\\]{1,2}Application\\{0,2}\sSupport[/\\]{1,2}ClaudeCode[/\\]{1,2}|etc[/\\]{1,2}claude-code[/\\]{1,2}|C:[/\\]{1,2}Program\\{0,2}\sFiles[/\\]{1,2}ClaudeCode[/\\]{1,2}|etc[/\\]{1,2}codex[/\\]{1,2}|etc[/\\]{1,2}gemini-cli[/\\]{1,2}|Library[/\\]{1,2}Application\\{0,2}\sSupport[/\\]{1,2}GeminiCli[/\\]{1,2}|C:[/\\]{1,2}ProgramData[/\\]{1,2}gemini-cli[/\\]{1,2})'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# write paths: sensitive-files.browser-cookies-chromium, sensitive-files.browser-cookies-firefox,
+#   sensitive-files.browser-key-db-firefox, sensitive-files.browser-login-data-chromium,
+#   sensitive-files.gcloud-adc, sensitive-files.gcloud-credential-dbs,
+#   sensitive-files.gcloud-legacy-credentials, sensitive-files.github-copilot-tokens,
+#   sensitive-files.sops-age-keys, sensitive-files.vscode-family-state-db
+[[rule]]
+toolName = ["write_file", "replace"]
+argsPattern = '(?i)\x00\"file_path\":\"([^\x00\"]*[/\\]|)(~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE|([A-Za-z]:|)[/\\]{1,2}(Users|home)[/\\]{1,2}[^/\\\s\"\x27\x00]+|[/\\]{1,2}root)[/\\]{1,2}([^\x00\"]*[/\\]|)(gcloud[/\\]{1,2}[^/\\\s\"\x27\x00]*\.db"|gcloud[/\\]{1,2}application_default_credentials\.json"|gcloud[/\\]{1,2}legacy_credentials[/\\]{1,2}|sops[/\\]{1,2}age[/\\]{1,2}keys\.txt"|github-copilot[/\\]{1,2}[^/\\\s\"\x27\x00]*\.json"|User[/\\]{1,2}globalStorage[/\\]{1,2}state\.vscdb"|Cookies"|Login\\{0,2}\sData"|cookies\.sqlite"|key4\.db")'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# write paths: sensitive-files.keepass-databases
+[[rule]]
+toolName = ["write_file", "replace"]
+argsPattern = '(?i)\x00\"file_path\":\"([^\x00\"]*[/\\]|)([^/\\\s\"\x27\x00]*\.kdbx")'
+decision = "deny"
+priority = 900
+denyMessage = "Blocked by organization policy (managed-settings: sensitive file)"
+
+# write paths: sensitive-files.amp-user-settings-write, sensitive-files.aws-config-write,
+#   sensitive-files.claude-user-state-write, sensitive-files.copilot-cli-config-write,
+#   sensitive-files.docker-config-write, sensitive-files.fish-config-write,
+#   sensitive-files.git-global-config-write, sensitive-files.home-login-files-write,
+#   sensitive-files.home-profile-files-write, sensitive-files.home-rc-files-write,
+#   sensitive-files.kubeconfig-write, sensitive-files.linux-user-autostart-write,
+#   sensitive-files.macos-user-launch-agents-write, sensitive-files.ssh-dir-write,
+#   sensitive-files.systemd-user-units-write, sensitive-files.windows-startup-folder-write,
+#   sensitive-files.zshenv-write
+[[rule]]
+toolName = ["write_file", "replace"]
+argsPattern = '(?i)\x00\"file_path\":\"([^\x00\"]*[/\\]|)(~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE|([A-Za-z]:|)[/\\]{1,2}(Users|home)[/\\]{1,2}[^/\\\s\"\x27\x00]+|[/\\]{1,2}root)[/\\]{1,2}(\.aws[/\\]{1,2}config"|\.kube[/\\]{1,2}config"|\.docker[/\\]{1,2}config\.json"|\.ssh[/\\]{1,2}|\.[^/\\\s\"\x27\x00]*rc"|\.[^/\\\s\"\x27\x00]*profile"|\.[^/\\\s\"\x27\x00]*login"|\.zshenv"|\.config[/\\]{1,2}fish[/\\]{1,2}|Library[/\\]{1,2}LaunchAgents[/\\]{1,2}|\.config[/\\]{1,2}autostart[/\\]{1,2}|\.config[/\\]{1,2}systemd[/\\]{1,2}user[/\\]{1,2}|AppData[/\\]{1,2}Roaming[/\\]{1,2}Microsoft[/\\]{1,2}Windows[/\\]{1,2}Start\\{0,2}\sMenu[/\\]{1,2}Programs[/\\]{1,2}Startup[/\\]{1,2}|\.gitconfig"|\.claude\.json"|\.copilot[/\\]{1,2}|\.config[/\\]{1,2}amp[/\\]{1,2}settings\.json")'
+decision = "ask_user"
+priority = 500
+modes = ["default", "autoEdit", "yolo"]
+
+# write paths: sensitive-files.powershell-profile-write,
+#   sensitive-files.vscode-family-user-mcp-write, sensitive-files.vscode-family-user-settings-write
+[[rule]]
+toolName = ["write_file", "replace"]
+argsPattern = '(?i)\x00\"file_path\":\"([^\x00\"]*[/\\]|)(~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE|([A-Za-z]:|)[/\\]{1,2}(Users|home)[/\\]{1,2}[^/\\\s\"\x27\x00]+|[/\\]{1,2}root)[/\\]{1,2}([^\x00\"]*[/\\]|)([^/\\\s\"\x27\x00]*PowerShell[^/\\\s\"\x27\x00]*[/\\]{1,2}[^/\\\s\"\x27\x00]*profile\.ps1"|User[/\\]{1,2}settings\.json"|User[/\\]{1,2}mcp\.json")'
+decision = "ask_user"
+priority = 500
+modes = ["default", "autoEdit", "yolo"]
+
+# write paths: sensitive-files.cron-dirs-write, sensitive-files.crontab-system-write,
+#   sensitive-files.macos-system-launchd-write, sensitive-files.systemd-system-units-write,
+#   sensitive-files.user-crontabs-write
+[[rule]]
+toolName = ["write_file", "replace"]
+argsPattern = '(?i)\x00\"file_path\":\"([^\x00\"]*[/\\]|)[/\\]{1,2}(Library[/\\]{1,2}Launch[^/\\\s\"\x27\x00]*[/\\]{1,2}|etc[/\\]{1,2}systemd[/\\]{1,2}system[/\\]{1,2}|etc[/\\]{1,2}crontab"|etc[/\\]{1,2}cron\.[^/\\\s\"\x27\x00]*[/\\]{1,2}|var[/\\]{1,2}spool[/\\]{1,2}cron[/\\]{1,2})'
+decision = "ask_user"
+priority = 500
+modes = ["default", "autoEdit", "yolo"]
+
+# write paths: sensitive-files.claude-hooks-write, sensitive-files.claude-settings-write,
+#   sensitive-files.codex-config-write, sensitive-files.codex-hooks-write,
+#   sensitive-files.codex-rules-write, sensitive-files.cursor-config-write,
+#   sensitive-files.cursor-hooks-write, sensitive-files.factory-config-write,
+#   sensitive-files.gemini-config-write, sensitive-files.gemini-extensions-write,
+#   sensitive-files.git-hooks-write, sensitive-files.git-repo-config-write,
+#   sensitive-files.kiro-hooks-write, sensitive-files.kiro-settings-write,
+#   sensitive-files.mcp-json-write, sensitive-files.opencode-config-write,
+#   sensitive-files.opencode-plugins-write, sensitive-files.vscode-mcp-write,
+#   sensitive-files.vscode-tasks-write, sensitive-files.vscode-workspace-settings-write
+[[rule]]
+toolName = ["write_file", "replace"]
+argsPattern = '(?i)\x00\"file_path\":\"([^\x00\"]*[/\\]|)(\.git[/\\]{1,2}config"|\.git[/\\]{1,2}hooks[/\\]{1,2}|\.claude[/\\]{1,2}settings[^/\\\s\"\x27\x00]*\.json"|\.claude[/\\]{1,2}hooks[/\\]{1,2}|\.mcp\.json"|\.codex[/\\]{1,2}config\.toml"|\.codex[/\\]{1,2}hooks\.json"|\.codex[/\\]{1,2}rules[/\\]{1,2}|\.gemini[/\\]{1,2}[^/\\\s\"\x27\x00]*\.json"|\.gemini[/\\]{1,2}extensions[/\\]{1,2}|\.cursor[/\\]{1,2}[^/\\\s\"\x27\x00]*\.json"|\.cursor[/\\]{1,2}hooks[/\\]{1,2}|\.vscode[/\\]{1,2}settings\.json"|\.vscode[/\\]{1,2}tasks\.json"|\.vscode[/\\]{1,2}mcp\.json"|\.kiro[/\\]{1,2}settings[/\\]{1,2}|\.kiro[/\\]{1,2}hooks[/\\]{1,2}|\.factory[/\\]{1,2}[^/\\\s\"\x27\x00]*\.json"|opencode\.json[^/\\\s\"\x27\x00]*"|[^/\\\s\"\x27\x00]*opencode[/\\]{1,2}plugin[^/\\\s\"\x27\x00]*[/\\]{1,2})'
+decision = "ask_user"
+priority = 500
+modes = ["default", "autoEdit", "yolo"]
+
+# copy a .env template into .env
+[[rule]]
+toolName = "run_shell_command"
+commandRegex = '(()[cC][pP]|[cC][oO][pP][yY]|[cC][oO][pP][yY]-[iI][tT][eE][mM])(()\.[eE][xX][eE]|)\s+(()-[^\s\x00\\"]+\s+)*(()[^\s\x00\\\x27;&|<>"]*[/\\]|)\.[eE][nN][vV]\.(()[eE][xX][aA][mM][pP][lL][eE]|[sS][aA][mM][pP][lL][eE]|[tT][eE][mM][pP][lL][aA][tT][eE]|[dD][iI][sS][tT]|[dD][eE][fF][aA][uU][lL][tT][sS])\s+(()[^\s\x00\\\x27;&|<>"]*[/\\]|)\.[eE][nN][vV]\"\x00'
+decision = "ask_user"
+priority = 950
+modes = ["default", "autoEdit", "yolo"]

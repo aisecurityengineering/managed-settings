@@ -1,0 +1,32 @@
+{
+  "$schema": "https://raw.githubusercontent.com/google-gemini/gemini-cli/main/schemas/settings.schema.json",
+  "security": {
+    "disableYoloMode": true,
+    "folderTrust": {
+      "enabled": true
+    },
+    "toolSandboxing": true,
+    "environmentVariableRedaction": {
+      "enabled": true,
+      "allowed": [
+        "REQUESTS_CA_BUNDLE"
+      ]
+    },
+    "blockGitExtensions": true,
+    "allowedExtensions": [
+      "^$"
+    ]
+  },
+  "advanced": {
+    "ignoreLocalEnv": true
+  },
+  "mcp": {
+    "allowed": [
+      "managed-settings-no-mcp"
+    ]
+  },
+  "general": {
+    "enableAutoUpdate": true,
+    "enableAutoUpdateNotification": true
+  }
+}

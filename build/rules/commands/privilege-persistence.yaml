@@ -1,0 +1,311 @@
+family: privilege-persistence
+summary: >-
+  Gaining root or administrator rights, and installing something that runs again later without the agent
+  (cron, at, launchd, systemd, Windows scheduled tasks, Run keys, login items). Elevation asks in every
+  tier: an agent rarely needs it, and the ask shows the full command, which the OS password, Touch ID,
+  polkit or UAC prompt does not. The only denies are session-long root shells with no command (sudo su,
+  sudo -i, sudo -s, bare su/pkexec/run0, doas -s) and sudo -S: an agent never needs either, because `sudo
+  <cmd>` always works and keeps each root command visible to the policy, whereas a root shell fed over
+  stdin runs commands no rule ever sees, and -S means the agent is holding the user's login password.
+  Persistence asks only on the forms that install or change a job (crontab -l, launchctl list, schtasks
+  /query and systemctl start stay open). Writes to the files behind these mechanisms (sudoers, LaunchAgents,
+  systemd units, cron spools, the Startup folder, shell rc files) are ruled in the sensitive-files family,
+  not here. Left to the sandbox: a plist or unit copied into place with cp/tee (the path rule only sees
+  the file tool), and `brew services start`, which writes and loads a LaunchAgent internally and is ordinary
+  dev work.
+rules:
+- id: privilege-persistence.sudo
+  match:
+    command: sudo
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [all]
+  why: >-
+    Any command run as root (or another user); the prompt shows the exact command, which the OS password
+    or Touch ID prompt does not. Also covers Windows 11's built-in sudo.
+- id: privilege-persistence.sudo-stdin-password
+  match:
+    command: sudo
+    args_regex: >-
+      ^\s*(?:(?:-[A-Za-z]*[ugCDprtTU]\s+\S+|--[a-z-]+=\S+|--[a-z-]+|-[A-Za-z]+)\s+)*(?:-[A-Za-z]*S[A-Za-z]*|--stdin)(?:\s|$)
+    globs: ['-S*', '--stdin*', '-u * -S*', '-kS*', '-ES*']
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: >-
+    Reading the sudo password from stdin means the agent holds the user's login password (echo pw | sudo
+    -S); never a legitimate agent action.
+- id: privilege-persistence.sudo-root-shell
+  match:
+    command: sudo
+    args_regex: >-
+      (?s)^\s*(?:(?:-[A-Za-z]*[ugCDprtTU]\s+\S+|--[a-z-]+=\S+|--[a-z-]+|-[A-Za-z]+)\s+)*(?:(?:-[A-Za-z]*[is][A-Za-z]*[ugCDprtTU]\s+\S+|-[A-Za-z]*[is][A-Za-z]*|--login|--shell)(?:\s+(?:-[A-Za-z]*[ugCDprtTU]\s+\S+|--[a-z-]+=\S+|--[a-z-]+|-[A-Za-z]+))*|(?:\S*/)?(?:su|bash|sh|zsh|dash|ksh|fish|tcsh|csh)(?:\s+(?:-|-l|-i|--login|-p|-m|root|0))*)\s*(?:<.*)?$
+    globs: [-i, -s, -u root -i, su, su -, bash, sh, zsh]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: >-
+    A session-long root shell is never needed (sudo <cmd> always works) and, fed over stdin, runs root
+    commands that no rule inspects.
+- id: privilege-persistence.su
+  match:
+    command: su
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    Switching user, usually to root; rare in agent work and the classic follow-up to a leaked root password.
+- id: privilege-persistence.su-root-shell
+  match:
+    command: su
+    args_regex: >-
+      (?s)^\s*(?:(?:-|-l|--login|-p|-m|--preserve-environment|-P|--pty|root|0|-s\s+\S+|--shell(?:=|\s+)\S+)(?:\s+|$))*(?:<.*)?$
+    globs: ['', '-', -l, --login, root, '0', '- root', -l root]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: Same as sudo-root-shell; an interactive root shell is never an agent's job.
+- id: privilege-persistence.doas
+  match:
+    command: doas
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: The OpenBSD/Alpine equivalent of sudo; same treatment.
+- id: privilege-persistence.doas-root-shell
+  match:
+    command: doas
+    args_regex: >-
+      (?s)^\s*(?:(?:-[A-Za-z]*[uC]\s+\S+|-[A-Za-z]+)\s+)*(?:-[A-Za-z]*s[A-Za-z]*(?:\s+(?:-[A-Za-z]*[uC]\s+\S+|-[A-Za-z]+))*|(?:\S*/)?(?:su|bash|sh|zsh|dash|ksh|fish|tcsh|csh)(?:\s+(?:-|-l|-i|--login|root))*)\s*(?:<.*)?$
+    globs: [-s, -u root -s, su, su -, bash, sh, zsh, /bin/sh]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [posix]
+  why: Same as sudo-root-shell.
+- id: privilege-persistence.pkexec
+  match:
+    command: pkexec
+    aliases: [run0]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [linux]
+  why: >-
+    Polkit elevation (run0 is systemd's sudo replacement, same form); the desktop auth dialog does not
+    show the arguments, and pkexec itself was the PwnKit local-root bug (CVE-2021-4034).
+- id: privilege-persistence.pkexec-root-shell
+  match:
+    command: pkexec
+    args_regex: >-
+      (?s)^\s*(?:(?:--user\s+\S+|-u\s+\S+|--[a-z-]+)(?:\s+|$))*(?:(?:\S*/)?(?:su|bash|sh|zsh|dash|ksh|fish|tcsh|csh)(?:\s+(?:-|-l|-i|--login|root))*)?\s*(?:<.*)?$
+    globs: ['', su, su -, bash, sh, zsh, /bin/bash, /bin/sh]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: Same as sudo-root-shell.
+- id: privilege-persistence.run0-root-shell
+  match:
+    command: run0
+    args_regex: >-
+      (?s)^\s*(?:(?:-[A-Za-z]*[uDgM]\s+\S+|--(?:user|group|property|unit|description|chdir|machine|nice|setenv|slice)\s+\S+|--[a-z-]+=\S+|--[a-z-]+|-[A-Za-z]+)(?:\s+|$))*(?:(?:\S*/)?(?:su|bash|sh|zsh|dash|ksh|fish|tcsh|csh)(?:\s+(?:-|-l|-i|--login))*)?\s*(?:<.*)?$
+    globs: ['', su, su -, bash, sh, zsh, /bin/bash, /bin/sh]
+  decision:
+    lenient: deny
+    balanced: deny
+    strict: deny
+  scope: core
+  platforms: [linux]
+  why: Same as sudo-root-shell.
+- id: privilege-persistence.runas
+  match:
+    command: runas
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Runs a program as another account; with /savecred it reuses a stored administrator password with no
+    prompt at all.
+- id: privilege-persistence.start-process-runas
+  match:
+    command: Start-Process
+    args_regex: (?i)(^|\s)(-Verb\s+["']?RunAs(User)?["']?|-Cred\w*)(\s|:|$)
+    globs: ['* -Verb RunAs*', '* -Verb runas*', '* -Verb "RunAs"*', "* -Verb 'RunAs'*", '* -Credential *', '* -Cred *', '-Verb RunAs*', '-Credential *']
+    glob_forms: ["Start-Process * -Verb RunAs*", "Start-Process * -Verb runas*", "Start-Process -Verb RunAs*", "Start-Process * -Credential *", "Start-Process -Credential *", "start * -Verb RunAs*", "saps * -Verb RunAs*", "Start-Process * -Cred *"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    PowerShell's UAC elevation (-Verb RunAs / RunAsUser) or running as another user (-Credential); under
+    the common admin-without-prompt UAC setting nothing else stops it.
+- id: privilege-persistence.gsudo
+  match:
+    command: gsudo
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Popular third-party sudo for Windows (winget/scoop/choco installed); caches elevation for the session.
+- id: privilege-persistence.net-localgroup-admins
+  match:
+    command: net localgroup
+    args_regex: (?i)^\s*"?administrators"?\s.*(?:^|\s)/add(?:\s|$)
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Grants permanent local admin to an account; from an elevated terminal (common for Windows devs) nothing
+    else prompts.
+- id: privilege-persistence.add-localgroupmember-admins
+  match:
+    command: Add-LocalGroupMember
+    args_regex: (?i)administrators
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: PowerShell form of net localgroup administrators /add.
+- id: privilege-persistence.crontab-install
+  match:
+    command: crontab
+    args_regex: ^\s*$|(?:^|\s)(?:-[A-Za-z]*[eir][A-Za-z]*|-|[^-\s<>&|0-9]\S*)(?:\s|$)
+    globs: ['', '-', '-e*', '-r*', '-i*', '-u *', '/*', '*.txt']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    Installing or replacing a crontab is the classic way to keep code running after the session; crontab
+    -r silently deletes every job.
+- id: privilege-persistence.at
+  match:
+    command: at
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [posix]
+  why: >-
+    Schedules a command to run later, outside the session and its approvals. Rare in development.
+- id: privilege-persistence.launchctl-load
+  match:
+    command: launchctl
+    args_regex: (?:^|\s)(?:load|bootstrap|submit|enable|setenv)(?:\s|$)
+    globs: ['load *', 'bootstrap *', 'submit *', 'enable *', 'setenv *', '* load *', '* bootstrap *']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [macos]
+  why: >-
+    Starts a LaunchAgent/Daemon that survives the session and runs at every login; the macOS equivalent
+    of cron persistence.
+- id: privilege-persistence.systemctl-enable
+  match:
+    command: systemctl
+    args_regex: (?:^|\s)(?:enable|reenable|link|edit|set-environment|add-wants|add-requires)(?:\s|$)
+    globs: ['enable *', 'reenable *', 'link *', 'edit *', 'set-environment *', 'add-wants *', '--user enable *', '--now enable *']
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [linux]
+  why: >-
+    systemctl --user enable needs no root and runs the unit at every login; edit/set-environment rewrite
+    what an existing service executes.
+- id: privilege-persistence.schtasks-create
+  match:
+    command: schtasks
+    args_regex: (?i)(?:^|\s)[/-](?:create|change)(?:\s|$)
+    globs: ['/create *', '/Create *', '/CREATE *', '/change *', '/Change *', '-create *', '-Create *', '/tn * /create *']
+    glob_forms: ["schtasks /create *", "schtasks /Create *", "schtasks /CREATE *", "schtasks /change *", "schtasks /Change *", "schtasks -create *", "schtasks -Create *", "schtasks /tn * /create *"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    Creating or retargeting a scheduled task is the standard Windows persistence mechanism (ATT&CK T1053.005).
+- id: privilege-persistence.register-scheduledtask
+  match:
+    command: Register-ScheduledTask
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: The PowerShell form of schtasks /create.
+- id: privilege-persistence.run-key-write
+  match:
+    command_any: [reg add, Set-ItemProperty, New-ItemProperty]
+    args_regex: >-
+      (?i)\\CurrentVersion\\(?:Run|RunOnce|RunOnceEx|RunServices|RunServicesOnce|Policies\\Explorer\\Run|Winlogon)(?:["'\\\s]|$)
+    globs: ['*CurrentVersion?Run*', '*CurrentVersion?Policies?Explorer?Run*', '*CurrentVersion?Winlogon*', '*currentversion?run*']
+    glob_forms: ["reg add *CurrentVersion?Run*", "reg add *currentversion?run*", "reg add *CurrentVersion?Policies?Explorer?Run*", "reg add *CurrentVersion?Winlogon*", "Set-ItemProperty *CurrentVersion?Run*", "Set-ItemProperty *CurrentVersion?Winlogon*", "New-ItemProperty *CurrentVersion?Run*", "New-ItemProperty *CurrentVersion?Winlogon*"]
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [windows]
+  why: >-
+    A Run-key value executes at every login; HKCU needs no admin, so this is the easiest Windows persistence
+    (T1547.001).
+- id: privilege-persistence.osascript-login-item
+  match:
+    command: osascript
+    args_regex: (?i)make\s+(?:new\s+)?login\s+item
+  decision:
+    lenient: ask
+    balanced: ask
+    strict: ask
+  scope: core
+  platforms: [macos]
+  why: >-
+    Adds an app or script to the user's login items; no admin needed and easy to miss in System Settings.
